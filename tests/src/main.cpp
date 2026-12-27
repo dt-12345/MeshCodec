@@ -11,10 +11,8 @@
 #define MAX_FILEPATH 0x1000
 
 const std::string ParseInput(int argc, char** argv, int index) {
-    static std::string null_string = "";
-
     if (argc < 2 + index) {
-        return null_string;
+        return "";
     }
 
     size_t size = strnlen(argv[1 + index], MAX_FILEPATH);
@@ -99,13 +97,25 @@ int main(int argc, char** argv) {
     const std::filesystem::path dirPath = ParseInput(argc, argv, 0);
     const std::filesystem::path outputPath = ParseInput(argc, argv, 1);
 
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(dirPath)) {
-        if (entry.path().extension() == ".mc") {
-            if (!Decompress(entry.path().string(), workMem, outputPath / std::filesystem::relative(entry.path().parent_path(), dirPath)))
-                std::cout << "Failed to decompress " << entry.path().string() << "\n";
-        } else if (entry.path().extension() == ".chunk") {
-            if (!DecompressCave(entry.path().string(), workMem, outputPath / std::filesystem::relative(entry.path().parent_path(), dirPath)))
-                std::cout << "Failed to decompress " << entry.path().string() << "\n";
+    if (std::filesystem::is_directory(dirPath)) {
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(dirPath)) {
+            if (entry.path().extension() == ".mc") {
+                if (!Decompress(entry.path().string(), workMem, outputPath / std::filesystem::relative(entry.path().parent_path(), dirPath)))
+                    std::cout << "Failed to decompress " << entry.path().string() << "\n";
+            } else if (entry.path().extension() == ".chunk") {
+                if (!DecompressCave(entry.path().string(), workMem, outputPath / std::filesystem::relative(entry.path().parent_path(), dirPath)))
+                    std::cout << "Failed to decompress " << entry.path().string() << "\n";
+            }
+        }
+    } else {
+        if (dirPath.extension() == ".mc") {
+            if (!Decompress(dirPath.string(), workMem, outputPath))
+                std::cout << "Failed to decompress " << dirPath.string() << "\n";
+        } else if (dirPath.extension() == ".chunk") {
+            if (!DecompressCave(dirPath.string(), workMem, outputPath))
+                std::cout << "Failed to decompress " << dirPath.string() << "\n";
+        } else {
+            std::cout << "Unsupported file: " << dirPath.string() << "\n";
         }
     }
 

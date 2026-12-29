@@ -25,11 +25,34 @@ inline T unzigzag(T v) {
 
 namespace mc {
 
-// static u32 ReadEncodedDelta(BitStreamReader& stream, u32 baseMagnitude) {
-//     // baseMagnitude is multiplied by 0x400 for extra precision
-//     const u32 magnitude = baseMagnitude / 0x400;
+static u32 ReadEncodedDelta(BitStreamReader& stream, u32 baseMagnitude) {
+    /*
+        baseMagnitude tells at which power of 2 to start at
+        baseMagnitude is multiplied by 0x400 for extra precision
+            0x000-0x3ff     0x400-0x7ff     0x800-0xbff
+        1   0b010           N/A             N/A
+        2   0b011           0b0100          N/A
+        3   0b00100         0b0101          N/A
+        4   0b00101         0b0110          0b01000
+        5   0b00110         0b0111          0b01001
+        6   0b00111         0b001000        0b01010
+        7   0b0001000       0b001001        0b01011
+        8   0b0001001       0b001010        0b01100
+            ...             ...             ...
+    */
+    const u32 magnitude = baseMagnitude / 0x400;
+    const u64 raw = stream.ReadBackwards();
+    const u32 nbits = magnitude + Clz(raw) * 2 + 1;
+    const u32 delta = static_cast<u32>(raw >> (0x40 - nbits)) - (1 << magnitude);
+    stream.AdvanceStreamValue(raw, nbits);
+    return delta;
+}
 
-// }
+static u32 UpdateMagnitude(u32 magnitude, u32 delta) {
+    // estimate the next required delta value
+    // 0.75 * magnitude + 0.25 * ceil(log2(delta + 1)) * 256
+    return magnitude * 3 / 4 +  std::bit_width(delta) * 0x100;
+}
 
 u64 GenDecodingTableShifts_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32 a5, u64 bitInfo) {
     u32 bitOffset = ctx.bitStream0.GetBitOffset();
@@ -285,282 +308,73 @@ void GenDecodingTable0(void* dst, s32 count0, s32 maxIndexBitSize, DecompContext
         => this means the bottom 5 bits can be anything so we can reuse them for the next index
 
     N <= 10 (any more and we spill into the work area)
-
-    void GenFrequencyTable(Entry* tbl, DecompContext& ctx, u32 valueCount, u32 maxIndexBitSize) {
-        constexpr u32 END_INDEX = 0x800;
-
-        const u32 valueCountScratchStartIndex = END_INDEX - maxIndexBitSize;
-        const u32 valueScratchStartIndex = END_INDEX - valueCount;
-
-        {
-            // Extract value counts into scratch region
-            u32 valueCountScratchIndex = valueCountScratchStartIndex;
-            u32 remainingValues = valueCount;
-            for (u32 i = 1; i < maxIndexBitSize; ++i) {
-                const u32 mask = static_cast<u32>(std::min<s32>(~(-1 << i), remainingValues - 1));
-                const u32 nbits = std::bit_width(mask);
-                const auto valueCountAtDepth = ctx.bitStream0.Read(nbits);
-                tbl[valueCountScratchIndex++].depth = valueCountAtDepth;
-                remainingValues -= valueCountAtDepth;
-            }
-            tbl[valueCountScratchIndex] = remainingValues;
-        }
-
-        {
-            // Extract values into scratch region
-            u32 valueCountScratchIndex = valueCountScratchStartIndex;
-            u32 valueScratchIndex = valueScratchStartIndex;
-            u32 baseMagnitude = 0;
-            u32 valueCountAtDepth = 0;
-            u32 currentValue = 0;
-            for (u32 i = 0; i < valueCount; ++i) {
-                if (valueCountAtDepth == 0) {
-                    while (valueCountAtDepth == 0) {
-                        valueCountAtDepth = tbl[valueCountScratchIndex++].depth;
-                    }
-                    currentValue = 0;
-                }
-                
-                const auto delta = ReadEncodedValue(ctx.bitStream0, baseMagnitude);
-                currentValue += delta;
-                tbl[valueScratchIndex++].value = currentValue++;
-
-                --valueCountAtDepth;
-                // estimate the next required delta value
-                // 75% baseMagnitude and 25% delta
-                baseMagnitude = baseMagnitude * 3 / 4 +  std::bit_width(delta) * 0x100;
-            }
-        }
-
-        {
-            // Build frequency table
-            u32 valueCountScratchIndex = valueCountScratchStartIndex;
-            u32 valueScratchIndex = valueScratchStartIndex;
-            u32 index = 0;
-            for (u32 i = 1; i < maxIndexBitSize; ++i) {
-                const u32 repCount = 1u << (maxIndexBitSize - 1);
-                const u32 valueCountAtDepth = tbl[valueCountScratchIndex++].depth;
-                for (u32 j = 0; j < valueCountAtDepth; ++j, ++valueScratchIndex) {
-                    for (u32 k = 0; k < repCount; ++k, ++index) {
-                        tbl[index].value = tbl[valueScratchIndex].value;
-                        tbl[index].depth = i;
-                    }
-                }
-            }
-            const u32 remaining = tbl[valueCountScratchIndex].depth;
-            for (u32 i = 0; i < remaining; ++i, ++index) {
-                tbl[index].value = tbl[valueScratchIndex++].value;
-                tbl[index].depth = maxIndexBitSize;
-            }
-        }
-    }
 */
-void GenDecodingTable1(void* dst, DecompContext& ctx, s32 count0 /* how many values */, s32 maxIndexBitSize /* how large is each index? */) {
-    u32 shiftIndex = 0x800 - maxIndexBitSize;
-    u32 valueIndex = 0x800 - count0;
+void GenFrequencyTable(FrequencyTableEntry* tbl, DecompContext& ctx, u32 valueCount, u32 maxIndexBitSize) {
+    constexpr u32 END_INDEX = 0x800;
 
-    u32 bitOffset = ctx.bitStream0.GetBitOffset() | 0x38;
-    u64 remainder = ctx.bitStream0.ReadBackwards() | ctx.bitStream0.GetRemainder();
+    const u32 valueCountScratchStartIndex = END_INDEX - maxIndexBitSize;
+    const u32 valueScratchStartIndex = END_INDEX - valueCount;
 
-    s32 bitsRemaining = count0;
-    u16* out = reinterpret_cast<u16*>(dst);
-
-    // first we read the value counts at each depth into a work area at the end of the table region
-    u32 endIndex;
-    if (maxIndexBitSize < 2) {
-        endIndex = shiftIndex;
-    } else {
-        /*
-        for (s32 i = 1; i < maxIndexBitSize; ++i) {
-            u32 mask = (u32)std::min((s32)~(-1 << i), bitsRemaining - 1);
-            u32 nbits = std::bit_width(mask);
-            const auto bits = ctx.bitStream0.Read(nbits);
-            // note that the depth here is not actually the depth, but the number of unique values at a depth of i
-            table[shiftIndex + i].depth = static_cast<u16>(bits);
-            bitsRemaining -= bits;
+    {
+        // Extract value counts into scratch region
+        u32 valueCountScratchIndex = valueCountScratchStartIndex;
+        u32 remainingValues = valueCount;
+        for (u32 i = 1; i < maxIndexBitSize; ++i) {
+            const u32 mask = static_cast<u32>(std::min<s32>((1 << i) - 1, remainingValues - 1));
+            const u32 nbits = std::bit_width(mask);
+            const auto valueCountAtDepth = ctx.bitStream0.ReadBackwards(nbits);
+            // borrow the bitWidth field to use for the value count
+            tbl[valueCountScratchIndex++].bitWidth = static_cast<u16>(valueCountAtDepth);
+            remainingValues -= valueCountAtDepth;
         }
+        tbl[valueCountScratchIndex].bitWidth = remainingValues;
+    }
 
-        ex: maxIndexBitSize = 3
-        read 1 bit then 2 bits
-        max value from 1 bit = 1
-        max value from 2 bit = 3
-        */
-        for (s32 i = 0; i != maxIndexBitSize - 1; ++i) {
-            if (bitOffset < 10) { // advance stream
-                ctx.bitStream0.SetRemainder(remainder);
-                remainder = ctx.bitStream0.ReadBackwards();
-                bitOffset |= 0x38;
-                ctx.bitStream0.SetBitOffset(bitOffset);
+    {
+        // Extract values into scratch region
+        u32 valueCountScratchIndex = valueCountScratchStartIndex;
+        u32 valueScratchIndex = valueScratchStartIndex;
+        u32 baseMagnitude = 0;
+        u32 valueCountAtDepth = 0;
+        u32 currentValue = 0;
+        for (u32 i = 0; i < valueCount; ++i) {
+            if (valueCountAtDepth == 0) {
+                while (valueCountAtDepth == 0) {
+                    valueCountAtDepth = tbl[valueCountScratchIndex++].bitWidth;
+                }
+                currentValue = 0;
             }
-
-            u32 mask = -1 << (i + 1); // ~(-1 << (i + 1)) == 2^(i+1) - 1
-            s32 max = bitsRemaining - 1;
-            mask = max < s32(~mask) ? max : ~mask;
             
-            u32 nbits = 0x20 - Clz(mask); // just becomes i + 1 if the condition was met
-            u32 value = remainder >> (0x40 - nbits);
-            remainder <<= nbits & 0x3f;
-            bitOffset -= (nbits & 0x3f);
-            ctx.bitStream0.SetBitOffset(bitOffset);
-            out[(shiftIndex + i) * 2 + 1] = static_cast<u16>(value); // this becomes the shift when decoding
-            bitsRemaining -= value;
+            const auto delta = ReadEncodedDelta(ctx.bitStream0, baseMagnitude);
+            currentValue += delta;
+            tbl[valueScratchIndex++].value = static_cast<u16>(currentValue++);
+
+            --valueCountAtDepth;
+            baseMagnitude = UpdateMagnitude(baseMagnitude, delta);
         }
-        endIndex = 0x7ff;
     }
 
-    ctx.bitStream0.SetBitOffset(bitOffset);
-
-    out[endIndex * 2 + 1] = static_cast<u16>(bitsRemaining);
-
-    u16* shiftBuffer = reinterpret_cast<u16*>(dst) + shiftIndex * 2;
-    u16* valueBuffer = reinterpret_cast<u16*>(dst) + valueIndex * 2;
-
-    u32 baseMagnitude = 0;
-    u32 indexBits = 0;
-    s32 accumulator = 0;
-
-    /*
-        there are maxIndexBitSize many value "levels"
-        where the values in each levels are encoded as deltas of each other (the below is decoding these deltas)
-        each level's max number of values is an increasing power of 2 (level 0 is 2^1, level 1 is 2^2, etc.)
-    */
-    // next we read the values into the same work area
-    for (u32 i = count0; i != 0; --i) {
-        if (indexBits == 0) {
-            while (indexBits == 0) {
-                indexBits = shiftBuffer[1]; // value from the previous step
-                shiftBuffer += 2;
-            }
-            accumulator = 0;
-        }
-
-        ctx.bitStream0.SetRemainder(remainder);
-        remainder = ctx.bitStream0.ReadBackwards();
-        /*
-            baseMagnitude tells at which power of 2 to start at
-              0x000-0x3ff     0x400-0x7ff     0x800-0xbff
-            1   0b010           N/A             N/A
-            2   0b011           0b0100          N/A
-            3   0b00100         0b0101          N/A
-            4   0b00101         0b0110          0b01000
-            5   0b00110         0b0111          0b01001
-            6   0b00111         0b001000        0b01010
-            7   0b0001000       0b001001        0b01011
-            8   0b0001001       0b001010        0b01100
-                ...             ...             ...
-        */
-        u32 nbits = (baseMagnitude >> 10) + Clz(remainder) * 2 + 1; // 0 + clz(remainder) * 2 + 1
-        u32 delta = (-1 << (baseMagnitude >> 10 & 0x1f)) + (remainder >> (0x40 - nbits)); // bits - 1
-        remainder <<= nbits;
-        bitOffset = (bitOffset | 0x38) - nbits;
-        ctx.bitStream0.SetBitOffset(bitOffset);
-
-        accumulator += delta;
-        *valueBuffer = static_cast<u16>(accumulator); // this becomes the value written to the out buffer after decoding
-        valueBuffer += 2;
-        ++accumulator;
-        --indexBits;
-        // baseMagnitude * 3 / 4 + 0x100 * (log2(delta) + 1)
-        /*
-            delta
-            0-1     => 0x100
-            2-3     => 0x200
-            4-7     => 0x300
-            8-15    => 0x400
-            16-31   => 0x500
-            ...
-        */
-        baseMagnitude = (baseMagnitude * 0xc - Clz(delta) * 0x1000 + 0x20000) >> 4;
-    }
-
-    // finally we build the frequency table
-    u32 base = 0;
-    u32 remainingShift;
-    u32* outBuf = reinterpret_cast<u32*>(dst);
-    if (maxIndexBitSize < 2) {
-        remainingShift = out[shiftIndex * 2 + 1];
-    } else {
-        /*
-        u32 base = 0;
-        u32 valueIndex = 0x800 - count0;
+    {
+        // Build frequency table
+        u32 valueCountScratchIndex = valueCountScratchStartIndex;
+        u32 valueScratchIndex = valueScratchStartIndex;
+        u32 index = 0;
         for (u32 i = 1; i < maxIndexBitSize; ++i) {
             const u32 repCount = 1u << (maxIndexBitSize - i);
-            const u32 count = table[shiftIndex++].depth; // how many values in this level
-            for (u32 j = 0; j < count; ++j, ++valueIndex) {
-                for (u32 k = 0; k < repCount; ++k, ++base) {
-                    table[base].value = table[valueIndex].value;
-                    table[base].depth = i;
+            const u32 valueCountAtDepth = tbl[valueCountScratchIndex++].bitWidth;
+            for (u32 j = 0; j < valueCountAtDepth; ++j, ++valueScratchIndex) {
+                for (u32 k = 0; k < repCount; ++k, ++index) {
+                    tbl[index].value = tbl[valueScratchIndex].value;
+                    tbl[index].bitWidth = i;
                 }
             }
         }
-        */
-        u32 valueCount = 1 << ((maxIndexBitSize - 1) & 0x1f);
-        for (s32 i = 1; i != maxIndexBitSize; ++i) {
-            u32 v = out[shiftIndex * 2 + 1];
-
-            if (v != 0) {
-                if (valueCount == 0) {
-                    valueIndex += v;
-                } else {
-                    u32 count = v;
-                    if (v & 1) {
-                        u32 j = 0;
-                        for (; j < valueCount; j += 2) {
-                            // these are meant to be 4 consecutive u16 stores but they end up as a single u64 store
-                            // maybe the compiler will know to optimize it anyways
-                            outBuf[base + j] = (i << 0x10) | out[valueIndex * 2];
-                            outBuf[base + j + 1] = (i << 0x10) | out[valueIndex * 2];
-                        }
-                        ++valueIndex;
-                        base += j;
-                        count = v - 1;
-                    }
-                    if (v != 1) {
-                        for (; count != 0; count -= 2) {
-                            u32 base0 = 0;
-                            u32 base1 = 0;
-                            for (; base0 < valueCount; base0 += 2) {
-                                outBuf[base + base0] = (i << 0x10) | out[valueIndex * 2];
-                                outBuf[base + base0 + 1] = (i << 0x10) | out[valueIndex * 2];
-                            }
-                            ++valueIndex;
-                            base += base0;
-                            for (; base1 < valueCount; base1 += 2) {
-                                outBuf[base + base1] = (i << 0x10) | out[valueIndex * 2];
-                                outBuf[base + base1 + 1] = (i << 0x10) | out[valueIndex * 2];
-                            }
-                            ++valueIndex;
-                            base += base1;
-                        }
-                    }
-                }
-            }
-
-            ++shiftIndex;
-            valueCount >>= 1;
-        }
-        remainingShift = out[0xfff];
-    }
-
-    if (remainingShift) {
-        u32 count = remainingShift;
-        if (remainingShift & 1) {
-            outBuf[base++] = (maxIndexBitSize << 0x10) | out[valueIndex * 2];
-            --count;
-            ++valueIndex;
-        }
-        if (remainingShift != 1) {
-            for (; count != 0; count -= 2) {
-                outBuf[base++] = (maxIndexBitSize << 0x10) | out[valueIndex * 2];
-                ++valueIndex;
-                outBuf[base++] = (maxIndexBitSize << 0x10) | out[valueIndex * 2];
-                ++valueIndex;
-            }
+        const u32 remaining = tbl[valueCountScratchIndex].bitWidth;
+        for (u32 i = 0; i < remaining; ++i, ++index) {
+            tbl[index].value = tbl[valueScratchIndex++].value;
+            tbl[index].bitWidth = maxIndexBitSize;
         }
     }
-
-    ctx.bitStream0.SetBitOffset(bitOffset);
-    ctx.bitStream0.SetRemainder(remainder);
 }
 
 static std::pair<bool, u32> ReadVarIntPart(BitStreamReader& stream, u32 nbits) {
@@ -613,7 +427,7 @@ void GenDecodingTable(DecodingContext* decodeCtx, DecompContext& decompCtx) {
     if (decodeCtx->encoding == ByteStreamEncoding::_00) {
         GenDecodingTable0(decodeCtx->decodingTable, valueCount, decodeCtx->maxIndexBitSize, decompCtx);
     } else {
-        GenDecodingTable1(decodeCtx->decodingTable, decompCtx, valueCount, decodeCtx->maxIndexBitSize);
+        GenFrequencyTable(reinterpret_cast<FrequencyTableEntry*>(decodeCtx->decodingTable), decompCtx, valueCount, decodeCtx->maxIndexBitSize);
     }
 }
 

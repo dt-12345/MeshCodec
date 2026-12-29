@@ -207,22 +207,13 @@ void GenDecodingTable0(void* dst, s32 count0, s32 maxIndexBitSize, DecompContext
     u16* shifts = reinterpret_cast<u16*>(dst) + (0x1000 - count0);
 
     if (count0 < 0xb) {
-        u32 bitOffset = ctx.bitStream0.GetBitOffset();
-        u64 remainder = ctx.bitStream0.GetRemainder();
-        u32 unk = 0;
+        u32 magnitude = 0;
         u32 accumulator = 0;
         for (s32 i = 0; i < count0; ++i) {
-            u64 value = ctx.bitStream0.ReadBackwards();
-            u32 nbits = (unk >> 10) + Clz(value) * 2 + 1;
-            remainder = value << (nbits & 0x3f);
-            bitOffset = (bitOffset | 0x38) - nbits;
-            u32 delta = (-1 << (unk >> 10 & 0x1f)) + (value >> (0x40 - nbits));
+            const auto delta = ReadEncodedDelta(ctx.bitStream0, magnitude);
             accumulator += delta;
-            values[i] = static_cast<u16>(accumulator);
-            ++accumulator;
-            unk = (unk * 0xc - Clz(delta) * 0x1000 + 0x20000) >> 4; // what is this
-            ctx.bitStream0.SetBitOffset(bitOffset);
-            ctx.bitStream0.SetRemainder(remainder);
+            values[i] = static_cast<u16>(accumulator++);
+            magnitude = UpdateMagnitude(magnitude, delta);
         }
     } else {
         GenDecodingTableValues_(values, count0, ctx, 0, 3, 0);

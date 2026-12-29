@@ -227,55 +227,28 @@ void GenDecodingTable0(void* dst, s32 count0, s32 maxIndexBitSize, DecompContext
 
     u16* out0 = reinterpret_cast<u16*>(dst);
     u16* out1 = reinterpret_cast<u16*>(dst) + 0x1000;
-    if (count0 > 1) {
-        for (s32 i = 0; i != count0 - 1; ++i) {
-            u16 shift = *shifts++;
-            u16 value = *values++;
-            u32 index = 0;
-            if (shift > 1) {
-                for (u32 j = shift >> 1; j != 0; --j) {
-                    out0[0] = index++;
-                    out0[1] = shift;
-                    out0[2] = index++;
-                    out0[3] = shift;
-                    out1[0] = value;
-                    out1[1] = value;
-                    out0 += 4;
-                    out1 += 2;
-                }
-            }
-            if (shift & 1) {
-                out0[0] = index;
-                out0[1] = shift;
-                out1[0] = value;
-                out0 += 2;
-                ++out1;
-            }
-            max -= shift;
+    for (s32 i = 1; i < count0; ++i) {
+        u16 shift = *shifts++;
+        u16 value = *values++;
+        u32 index = 0;
+        for (u32 j = 0; j < shift; ++j) {
+            out0[0] = index++;
+            out0[1] = shift;
+            out1[0] = value;
+            out0 += 2;
+            out1 += 1;
         }
+        max -= shift;
     }
 
-    u16 index;
+    u16 index = 0;
     u16 value = *values;
-    if (max < 2) {
-        index = 0;
-    } else {
-        index = 0;
-        for (u32 i = max >> 1; i != 0; --i) {
-            out0[0] = index++;
-            out0[1] = max;
-            out0[2] = index++;
-            out0[3] = max;
-            out1[0] = value;
-            out1[1] = value;
-            out0 += 4;
-            out1 += 2;
-        }
-    }
-    if (max & 1) {
-        out0[0] = index;
+    for (s32 i = 0; i < max; ++i) {
+        out0[0] = index++;
         out0[1] = max;
         out1[0] = value;
+        out0 += 2;
+        out1 += 1;
     }
 }
 

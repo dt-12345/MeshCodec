@@ -186,7 +186,7 @@ void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
     const u32 stride = flags >> 0x18;
     const u32 attrShift = flags >> 0x10 & 0xff; // bit offset of the start of the attribute
     const u32 compShift = flags >> 0x8 & 0xff; // size in bits of each individual component (aka shift amount to get from component to component)
-    const OutputT copyMask = (2 << (compShift * (flags & 7) - 1)) - 1;
+    const OutputT copyMask = (OutputT(2) << (compShift * (flags & 7) - 1)) - 1;
     const OutputT keepMask = ~(copyMask << attrShift);
     InputT* input = reinterpret_cast<InputT*>(inputStreams[0]);
     OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride));
@@ -203,7 +203,7 @@ void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
                         if (u32 offset = ctx.vertexBufferTable[tableIndex++]) {
                             *output = ((*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - (offset >> 3) * stride) >> attrShift & mask)+ *refBaseValueStream++) << attrShift | (*output & keepMask);
                         } else {
-                            *output = (static_cast<OutputT>(*input++) << attrShift) | (*output & keepMask);
+                            *output = (static_cast<InputT>(*input++) << attrShift) | (*output & keepMask);
                         }
                         output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
                     }
@@ -219,7 +219,7 @@ void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
             } else {
                 for (; numGroups != 0; --numGroups) {
                     for (u32 i = groups->GetRawCount(); i != 0; --i) {
-                        *output = (static_cast<OutputT>(*input++) << attrShift) | (*output & keepMask);
+                        *output = (static_cast<InputT>(*input++) << attrShift) | (*output & keepMask);
                         output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
                     }
                     if (groups->vertexCount > 0xffff) {
@@ -391,7 +391,6 @@ void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
     }
 
     #undef MASK
-    #undef MASK_ADD
 }
 
 template <size_t BitSize, size_t ComponentCount>
@@ -762,7 +761,7 @@ void DecodeXORCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
     const u64 compMask = ~(-1ll << compShift);
     u64 copyMask;
     if constexpr (IsType2) {
-        copyMask = (2 << (compShift * 3 - 1)) - 1;
+        copyMask = (2ull << (compShift * 3 - 1)) - 1;
     } else {
         copyMask = (2 << (compShift * 2 - 1)) - 1;
     }
@@ -790,8 +789,8 @@ void DecodeXORCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
                     const s32 add0 = -1 << (compShift - 1);
                     const s32 add1 = 1 << (compShift - 1);
                     const u32 value = *reinterpret_cast<u32*>(output - (offset >> 3) * stride) >> attrShift;
-                    s32 value0 = ((((value & compMask) + add0) * 2 | 1) ^ (offset & 1)) + (offset & 1);
-                    s32 value1 = (((((value >> compShift) & compMask) + add0) * 2 | 1) ^ ((offset >> 1) & 1)) + ((offset >> 1) & 1);
+                    s32 value0 = ((((value & compMask) + add0) * 2 | 1) ^ -(offset & 1)) + (offset & 1);
+                    s32 value1 = (((((value >> compShift) & compMask) + add0) * 2 | 1) ^ -((offset >> 1) & 1)) + ((offset >> 1) & 1);
                     if ((offset >> 2) & 1) {
                         const s32 value = (value0 >> 0x1f) + (value1 >> 0x1f) + (1 << compShift) - ((value0 >> 0x1f ^ value0) + (value1 >> 0x1f ^ value1));
                         value0 += (value0 < 0) ? -value : value;
@@ -990,6 +989,7 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
     static_assert(std::is_same_v<OutputT, u32> || std::is_same_v<OutputT, u64>, "Invalid output type");
     
     #define MASK(VALUE, SHIFT, MASK) ((((VALUE) << (SHIFT)) & (MASK)) >> (SHIFT))
+    #define MASK1(VALUE, SHIFT, MASK) ((((VALUE) >> (SHIFT)) & (MASK)) << (SHIFT))
     #define MASK_ADD(VALUE, SHIFT, MASK, ADD) OutputT(OutputT(u32((((VALUE) >> (SHIFT)) & (MASK)) + (ADD)) & u32(MASK)) << (SHIFT))
     
     const u32 flags = ctx.attrFlags[ctx.attrIndex];
@@ -1014,17 +1014,17 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                             *output = MASK_ADD(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - (offset >> 3) * stride), attrShift, mask, *refBaseValueStream++) | (*output & keepMask);
                         } else {
                             if (tableIndex == 0) {
-                                *output = (static_cast<OutputT>(*input++) << attrShift) | (*output & keepMask);
+                                *output = (static_cast<InputT>(*input++) << attrShift) | (*output & keepMask);
                             } else {
-                                *output = MASK_ADD(*reinterpret_cast<InputT*>(reinterpret_cast<u8*>(output) - stride), attrShift, mask, *input++) | (*output & keepMask);
+                                *output = MASK_ADD(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride), attrShift, mask, *input++) | (*output & keepMask);
                             }
                         }
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);;
+                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
                         ++tableIndex;
                     }
                     if (groups->vertexCount > 0xffff) {
                         for (u32 i = groups->GetCopyCount(); i != 0; --i) {
-                            *output = MASK(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
+                            *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
                             output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
                         }
                         tableIndex += groups->GetCopyCount();
@@ -1035,16 +1035,16 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                 for (; numGroups != 0; --numGroups) {
                     for (u32 i = groups->GetRawCount(); i != 0; --i) {
                         if (tableIndex == 0) {
-                            *output = (static_cast<OutputT>(*input++) << attrShift) | (*output & keepMask);
+                            *output = (static_cast<InputT>(*input++) << attrShift) | (*output & keepMask);
                         } else {
-                            *output = MASK_ADD(*reinterpret_cast<InputT*>(reinterpret_cast<u8*>(output) - stride), attrShift, mask, *input++) | (*output & keepMask);
+                            *output = MASK_ADD(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride), attrShift, mask, *input++) | (*output & keepMask);
                         }
                         output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
                         ++tableIndex;
                     }
                     if (groups->vertexCount > 0xffff) {
                         for (u32 i = groups->GetCopyCount(); i != 0; --i) {
-                            *output = MASK(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
+                            *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
                             output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
                         }
                         tableIndex += groups->GetCopyCount();
@@ -1065,8 +1065,8 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                         if (u32 offset = ctx.vertexBufferTable[tableIndex]) {
                             OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - (offset >> 3) * stride);
                             OutputT value0 = MASK_ADD(value, attrShift, mask, *refBaseValueStream++);
-                            OutputT value1 = MASK_ADD(value >> compShift, attrShift, mask, *refBaseValueStream++);
-                            *output = ((value0 | (value1 << compShift)) << attrShift) | (*output & keepMask);
+                            OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *refBaseValueStream++);
+                            *output = value0 | value1 | (*output & keepMask);
                         } else {
                             if (tableIndex == 0) {
                                 OutputT value0 = *input++;
@@ -1075,8 +1075,8 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                             } else {
                                 OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride);
                                 OutputT value0 = MASK_ADD(value, attrShift, mask, *input++);
-                                OutputT value1 = MASK_ADD(value >> compShift, attrShift, mask, *input++);
-                                *output = ((value0 | (value1 << compShift)) << attrShift) | (*output & keepMask);
+                                OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *input++);
+                                *output = value0 | value1 | (*output & keepMask);
                             }
                         }
                         output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
@@ -1084,7 +1084,7 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                     }
                     if (groups->vertexCount > 0xffff) {
                         for (u32 i = groups->GetCopyCount(); i != 0; --i) {
-                            *output = MASK(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
+                            *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
                             output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
                         }
                         tableIndex += groups->GetCopyCount();
@@ -1101,15 +1101,15 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                         } else {
                             OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride);
                             OutputT value0 = MASK_ADD(value, attrShift, mask, *input++);
-                            OutputT value1 = MASK_ADD(value >> compShift, attrShift, mask, *input++);
-                            *output = ((value0 | (value1 << compShift)) << attrShift) | (*output & keepMask);
+                            OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *input++);
+                            *output = value0 | value1 | (*output & keepMask);
                         }
                         output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
                         ++tableIndex;
                     }
                     if (groups->vertexCount > 0xffff) {
                         for (u32 i = groups->GetCopyCount(); i != 0; --i) {
-                            *output = MASK(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
+                            *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
                             output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
                         }
                         tableIndex += groups->GetCopyCount();
@@ -1130,9 +1130,9 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                         if (u32 offset = ctx.vertexBufferTable[tableIndex]) {
                             OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - (offset >> 3) * stride);
                             OutputT value0 = MASK_ADD(value, attrShift, mask, *refBaseValueStream++);
-                            OutputT value1 = MASK_ADD(value >> compShift, attrShift, mask, *refBaseValueStream++);
-                            OutputT value2 = MASK_ADD(value >> (compShift * 2), attrShift, mask, *refBaseValueStream++);
-                            *output = ((value0 | (value1 << compShift) | (value2 << (compShift * 2))) << attrShift) | (*output & keepMask);
+                            OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *refBaseValueStream++);
+                            OutputT value2 = MASK_ADD(value, attrShift + compShift * 2, mask, *refBaseValueStream++);
+                            *output = value0 | value1 | value2 | (*output & keepMask);
                         } else {
                             if (tableIndex == 0) {
                                 OutputT value0 = *input++;
@@ -1142,9 +1142,9 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                             } else {
                                 OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride);
                                 OutputT value0 = MASK_ADD(value, attrShift, mask, *input++);
-                                OutputT value1 = MASK_ADD(value >> compShift, attrShift, mask, *input++);
-                                OutputT value2 = MASK_ADD(value >> (compShift * 2), attrShift, mask, *input++);
-                                *output = ((value0 | (value1 << compShift) | (value2 << (compShift * 2))) << attrShift) | (*output & keepMask);
+                                OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *input++);
+                                OutputT value2 = MASK_ADD(value, attrShift + compShift * 2, mask, *input++);
+                                *output = value0 | value1 | value2 | (*output & keepMask);
                             }
                         }
                         output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
@@ -1152,7 +1152,7 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                     }
                     if (groups->vertexCount > 0xffff) {
                         for (u32 i = groups->GetCopyCount(); i != 0; --i) {
-                            *output = MASK(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
+                            *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
                             output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
                         }
                         tableIndex += groups->GetCopyCount();
@@ -1170,16 +1170,16 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                         } else {
                             OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride);
                             OutputT value0 = MASK_ADD(value, attrShift, mask, *input++);
-                            OutputT value1 = MASK_ADD(value >> compShift, attrShift, mask, *input++);
-                            OutputT value2 = MASK_ADD(value >> (compShift * 2), attrShift, mask, *input++);
-                            *output = ((value0 | (value1 << compShift) | (value2 << (compShift * 2))) << attrShift) | (*output & keepMask);
+                            OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *input++);
+                            OutputT value2 = MASK_ADD(value, attrShift + compShift * 2, mask, *input++);
+                            *output = value0 | value1 | value2 | (*output & keepMask);
                         }
                         output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
                         ++tableIndex;
                     }
                     if (groups->vertexCount > 0xffff) {
                         for (u32 i = groups->GetCopyCount(); i != 0; --i) {
-                            *output = MASK(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
+                            *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
                             output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
                         }
                         tableIndex += groups->GetCopyCount();
@@ -1200,10 +1200,10 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                         if (u32 offset = ctx.vertexBufferTable[tableIndex]) {
                             OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - (offset >> 3) * stride);
                             OutputT value0 = MASK_ADD(value, attrShift, mask, *refBaseValueStream++);
-                            OutputT value1 = MASK_ADD(value >> compShift, attrShift, mask, *refBaseValueStream++);
-                            OutputT value2 = MASK_ADD(value >> (compShift * 2), attrShift, mask, *refBaseValueStream++);
-                            OutputT value3 = MASK_ADD(value >> (compShift * 3), attrShift, mask, *refBaseValueStream++);
-                            *output = ((value0 | (value1 << compShift) | (value2 << (compShift * 2)) | (value3 << (compShift * 3))) << attrShift) | (*output & keepMask);
+                            OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *refBaseValueStream++);
+                            OutputT value2 = MASK_ADD(value, attrShift + compShift * 2, mask, *refBaseValueStream++);
+                            OutputT value3 = MASK_ADD(value, attrShift + compShift * 3, mask, *refBaseValueStream++);
+                            *output = value0 | value1 | value2 | value3 | (*output & keepMask);
                         } else {
                             if (tableIndex == 0) {
                                 OutputT value0 = *input++;
@@ -1214,10 +1214,10 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                             } else {
                                 OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride);
                                 OutputT value0 = MASK_ADD(value, attrShift, mask, *input++);
-                                OutputT value1 = MASK_ADD(value >> compShift, attrShift, mask, *input++);
-                                OutputT value2 = MASK_ADD(value >> (compShift * 2), attrShift, mask, *input++);
-                                OutputT value3 = MASK_ADD(value >> (compShift * 3), attrShift, mask, *input++);
-                                *output = ((value0 | (value1 << compShift) | (value2 << (compShift * 2)) | (value3 << (compShift * 3))) << attrShift) | (*output & keepMask);
+                                OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *input++);
+                                OutputT value2 = MASK_ADD(value, attrShift + compShift * 2, mask, *input++);
+                                OutputT value3 = MASK_ADD(value, attrShift + compShift * 3, mask, *input++);
+                                *output = value0 | value1 | value2 | value3 | (*output & keepMask);
                             }
                         }
                         output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
@@ -1225,7 +1225,7 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                     }
                     if (groups->vertexCount > 0xffff) {
                         for (u32 i = groups->GetCopyCount(); i != 0; --i) {
-                            *output = MASK(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
+                            *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
                             output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
                         }
                         tableIndex += groups->GetCopyCount();
@@ -1244,17 +1244,17 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                         } else {
                             OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride);
                             OutputT value0 = MASK_ADD(value, attrShift, mask, *input++);
-                            OutputT value1 = MASK_ADD(value >> compShift, attrShift, mask, *input++);
-                            OutputT value2 = MASK_ADD(value >> (compShift * 2), attrShift, mask, *input++);
-                            OutputT value3 = MASK_ADD(value >> (compShift * 3), attrShift, mask, *input++);
-                            *output = ((value0 | (value1 << compShift) | (value2 << (compShift * 2)) | (value3 << (compShift * 3))) << attrShift) | (*output & keepMask);
+                            OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *input++);
+                            OutputT value2 = MASK_ADD(value, attrShift + compShift * 2, mask, *input++);
+                            OutputT value3 = MASK_ADD(value, attrShift + compShift * 3, mask, *input++);
+                            *output = value0 | value1 | value2 | value3 | (*output & keepMask);
                         }
                         output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
                         ++tableIndex;
                     }
                     if (groups->vertexCount > 0xffff) {
                         for (u32 i = groups->GetCopyCount(); i != 0; --i) {
-                            *output = MASK(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
+                            *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
                             output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
                         }
                         tableIndex += groups->GetCopyCount();
@@ -1523,7 +1523,7 @@ void DecodeTriangleDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[
                     const u64 value1 = (((((value >> compSize) & compMask) ^ -v1) & compMask) + reinterpret_cast<u16*>(refBaseValueStream)[1]) & compMask;
                     const u64 value2 = (((((value >> (compSize * 2)) & compMask) ^ -v2) & compMask) + reinterpret_cast<u16*>(refBaseValueStream)[2]) & compMask;
                     *reinterpret_cast<u64*>(output) = ((value0 | (value1 << compSize) | (value2 << (compSize * 2))) << attrShift) | (*reinterpret_cast<u64*>(output) & keepMask);
-                    refBaseValueStream += 3 * sizeof(u16);
+                    refBaseValueStream += 3;
                 } else {
                     const u64 value = ctx.indexBufferTable[tableIndex];
                     if (value & 0x3fffff) {
@@ -2401,7 +2401,7 @@ DecodeAttributeFunc sAttributeDecodeFunctions[0x71] = {
 
 // this just copies old data, nothing too fancy
 void DecodeBackrefs(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups) {
-    #define MASK(VALUE, SHIFT, MASK) ((((VALUE) << (SHIFT)) & (MASK)) >> (SHIFT))
+    #define MASK(VALUE, SHIFT, MASK) ((((VALUE) >> (SHIFT)) & (MASK)) << (SHIFT))
 
     const u32 flags = ctx.attrFlags[ctx.attrIndex];
     const u32 stride = flags >> 0x18;
@@ -2432,7 +2432,7 @@ void DecodeBackrefs(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], 
             const u32 bitSize = compSize * compCount;
             const u32 endOffset = bitSize + attrShift;
             if (endOffset <= 8) {
-                const u8 copyMask = (2 << (bitSize - 1)) - 1;
+                const u8 copyMask = (u8(2) << (bitSize - 1)) - 1;
                 const u8 keepMask = ~(copyMask << attrShift);
                 for (; numGroups != 0; --numGroups) {
                     for (u32 i = groups->GetCopyCount(); i != 0; --i) {
@@ -2442,7 +2442,7 @@ void DecodeBackrefs(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], 
                     ++groups;
                 }
             } else if (endOffset <= 0x10) {
-                const u16 copyMask = (2 << (bitSize - 1)) - 1;
+                const u16 copyMask = (u16(2) << (bitSize - 1)) - 1;
                 const u16 keepMask = ~(copyMask << attrShift);
                 for (; numGroups != 0; --numGroups) {
                     for (u32 i = groups->GetCopyCount(); i != 0; --i) {
@@ -2452,7 +2452,7 @@ void DecodeBackrefs(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], 
                     ++groups;
                 }
             } else if (endOffset <= 0x20) {
-                const u32 copyMask = (2 << (bitSize - 1)) - 1;
+                const u32 copyMask = (u32(2) << (bitSize - 1)) - 1;
                 const u32 keepMask = ~(copyMask << attrShift);
                 for (; numGroups != 0; --numGroups) {
                     for (u32 i = groups->GetCopyCount(); i != 0; --i) {
@@ -2462,7 +2462,7 @@ void DecodeBackrefs(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], 
                     ++groups;
                 }
             } else if (endOffset <= 0x40) {
-                const u64 copyMask = (2 << (bitSize - 1)) - 1;
+                const u64 copyMask = (u64(2) << (bitSize - 1)) - 1;
                 const u64 keepMask = ~(copyMask << attrShift);
                 for (; numGroups != 0; --numGroups) {
                     for (u32 i = groups->GetCopyCount(); i != 0; --i) {

@@ -1,6 +1,8 @@
 #include "mc_MeshCodec.h"
 
+#include "mc_StackAllocator.h"
 #include "mc_Zstd.h"
+#include <corecrt_malloc.h>
 
 namespace mc {
 
@@ -18,6 +20,32 @@ struct BinaryFileHeader {
     u32 relocationTableOffset;
     u32 fileSize;
 };
+
+static void* AlignedAllocate(std::size_t size, std::size_t align) {
+#if defined(WIN32)
+    return _aligned_malloc(size, align);
+#else
+    return std::aligned_alloc(align, size);
+#endif
+}
+
+struct DeleteAligned {
+    template <typename T>
+    void operator()(T* ptr) {
+#if defined(WIN32)
+        _aligned_free(ptr);
+#else
+        std::free(ptr);
+#endif
+    }
+};
+
+template <typename T>
+using aligned_unique_ptr = std::unique_ptr<T, DeleteAligned>;
+
+static aligned_unique_ptr<void> AllocateAligned(std::size_t size, std::size_t align) {
+    return aligned_unique_ptr<void>(AlignedAllocate(size, align));
+}
 
 // lazy hack
 static inline bool HasFMSHSection(const void* ptr) {
@@ -133,12 +161,19 @@ bool DecompressMC(void* dst, size_t dstSize, const void* src, size_t srcSize, vo
     sizeHeader[0] = reinterpret_cast<uintptr_t>(output) - reinterpret_cast<uintptr_t>(dst);
     sizeHeader[1] = decompressedSize;
 
-    if (workBufferSize < fmshHeader->workMemSize)
-        return false;
-    
     const size_t compressedSize = remaining - static_cast<size_t>(reinterpret_cast<const u8*>(fmshHeader) - ptr);
-    if (DecompressFMSH(output, fmshHeader->vertexOutputSize + fmshHeader->indexOutputSize, fmshHeader, compressedSize, workBuffer)) // 0 == success
-        return false;
+    if (workBuffer) {
+        if (workBufferSize < fmshHeader->workMemSize)
+            return false;
+        
+        if (DecompressFMSH(output, fmshHeader->vertexOutputSize + fmshHeader->indexOutputSize, fmshHeader, compressedSize, workBuffer)) // 0 == success
+            return false;
+    } else {
+        auto work = AllocateAligned(fmshHeader->workMemSize, alignof(StackAllocator));
+
+        if (DecompressFMSH(output, fmshHeader->vertexOutputSize + fmshHeader->indexOutputSize, fmshHeader, compressedSize, work.get())) // 0 == success
+            return false;
+    }
 
     return true;
 }
@@ -154,8 +189,14 @@ bool DecompressChunk(void* dst, size_t dstSize, const void* src, size_t srcSize,
     if (dstSize < decompressedSize)
         return false;
     
-    if (workBufferSize < header->workMemSize)
-        return false;
+    auto work = aligned_unique_ptr<void>();
+    if (workBuffer) {
+        if (workBufferSize < header->workMemSize)
+            return false;
+    } else {
+        work = AllocateAligned(header->workMemSize, alignof(StackAllocator));
+        workBuffer = work.get();
+    }
 
     StreamContext indexContext{
         .stream = reinterpret_cast<u8*>(dst) + header->vertexOutputSize,
@@ -199,6 +240,19 @@ bool DecompressChunk(void* dst, size_t dstSize, const void* src, size_t srcSize,
     return ConvertResult(static_cast<u64>(result)) == 0;
 }
 
+std::size_t GetQuadDecompressedSize(const void* src, size_t srcSize) {
+    if (srcSize < 0x4) {
+        return 0;
+    }
+
+    const auto decompressedSize = ZSTD_getFrameContentSize(reinterpret_cast<const std::uint8_t*>(src) + 4, srcSize - 4);
+    if (decompressedSize == ZSTD_CONTENTSIZE_UNKNOWN || decompressedSize == ZSTD_CONTENTSIZE_ERROR) {
+        return 0;
+    }
+
+    return decompressedSize;
+}
+
 bool DecompressQuad(void* dst, size_t dstSize, const void* src, size_t srcSize, void* workBuffer, size_t workBufferSize) {
     if (srcSize < 0x4)
         return false;
@@ -206,8 +260,15 @@ bool DecompressQuad(void* dst, size_t dstSize, const void* src, size_t srcSize, 
     // first 4 bytes is the crbin id
     const void* frameHeader = reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(src) + 4);
 
-    if (workBufferSize < sizeof(ZSTD_DCtx))
-        return false;
+    auto work = aligned_unique_ptr<void>();
+    if (workBuffer) {
+        if (workBufferSize < sizeof(ZSTD_DCtx))
+            return false;
+    } else {
+        work = AllocateAligned(sizeof(ZSTD_DCtx), alignof(ZSTD_DCtx));
+        workBuffer = work.get();
+        workBufferSize = sizeof(ZSTD_DCtx);
+    }
 
     const size_t decompressedSize = ZSTD_getFrameContentSize(frameHeader, srcSize - 4);
 

@@ -87,7 +87,7 @@ void MeshCodec::Finalize() {
 // untested because I have no test cases
 void NullCodec::Decompress(DecompContext& ctx) {
     if (mRemainingIndexSize != 0) {
-        u32 size = std::max(mRemainingIndexSize, 0x40000u);
+        u32 size = std::min(mRemainingIndexSize, 0x40000u);
         mRemainingIndexSize -= size;
 
         std::memcpy(mIndexOutputBuffer, ctx.currentPos, size);
@@ -95,7 +95,7 @@ void NullCodec::Decompress(DecompContext& ctx) {
         ctx.currentPos += size;
         mIndexOutputBuffer += size;
     } else {
-        u32 size = std::max(mRemainingVertexSize, 0x40000u);
+        u32 size = std::min(mRemainingVertexSize, 0x40000u);
         mRemainingVertexSize -= size;
 
         std::memcpy(mVertexOutputBuffer, ctx.currentPos, size);
@@ -116,13 +116,13 @@ void ZStdCodec::Decompress(DecompContext& ctx) {
         size_t outSize;
         void* outputBuffer;
         if (mRemainingIndexSize != 0) {
-            u32 size = std::max(mRemainingIndexSize, 0x20000u);
+            u32 size = std::min(mRemainingIndexSize, 0x20000u);
             mRemainingIndexSize -= size;
             outputBuffer = mIndexOutputBuffer;
             mIndexOutputBuffer += size;
             outSize = static_cast<size_t>(size);
         } else if (mRemainingVertexSize != 0) {
-            u32 size = std::max(mRemainingVertexSize, 0x20000u);
+            u32 size = std::min(mRemainingVertexSize, 0x20000u);
             mRemainingVertexSize -= size;
             outputBuffer = mVertexOutputBuffer;
             mVertexOutputBuffer += size;

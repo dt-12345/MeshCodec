@@ -165,6 +165,30 @@ static void DecodeFunction0(Encoding1Struct& ctx, DecodeInfo<T>& info, BufferVie
     buffer.offset = static_cast<u32>(reinterpret_cast<uintptr_t>(inStream32) - reinterpret_cast<uintptr_t>(buffer.ptr));
 }
 
+/*
+decode groups of three separated by size elements
+    x       y       z       x       y       z
+    |_______|_______|       |_______|_______|
+ spaced by size elements        next group
+    spacing between groups size * 3 elements
+
+table entry:
+struct Entry { u16 value; u16 depth; };
+
+template <typename T>
+static void DecodeTriplet(T* dst, u32 stride, u32 count, DecompContext& ctx, const Entry* tbl, u32 maxIndexBitSize) {
+    const u32 shift = 64 - maxIndexBitSize; // shift required to get highest maxIndexBitSize bits
+    BitStreamReader& streams[3] = { ctx.bitStream0, ctx.bitStream1, ctx.bitStream2 };
+
+    for (u32 i = 0; i < count; ++i) {
+        BitStreamReader& stream = stream[i % 3];
+        const u32 index = static_cast<u32>(stream.ReadRaw() >> shift);
+        const auto entry = tbl[index];
+        dst[i * stride] = static_cast<T>(entry.value);
+        stream.Advance(entry.depth);
+    }
+}
+*/
 template <typename T>
 static void DecodeFunction1(T* dst, u32 size, u32 count, DecompContext& ctx, const u32* src, u32 bitSize) {
     if constexpr (!std::is_same_v<T, u8> && !std::is_same_v<T, u16>)
@@ -453,6 +477,7 @@ static void MemSet(T* dst, u32 value, u32 count) {
     }
 }
 
+// copies the provided value into the buffer the provided number of times at the given stride (stride is in terms of number of elements, not bytes)
 template <typename T>
 static void DecodeFunction2(T* dst, u32 value, u32 count, u32 stride) {
     if constexpr (!std::is_same_v<T, u8> && !std::is_same_v<T, u16>)
@@ -476,25 +501,26 @@ static void DecodeFunction2(T* dst, u32 value, u32 count, u32 stride) {
     }
 }
 
+// this is used for decoding metadata used for later decoding stages (as opposed to raw mesh data)
 template <typename T>
-static void DecodeTable(T* dst, s32 size, s32 count, DecodingContext* decodeCtx, BufferView& view, DecompContext& decompCtx) {
+static void DecodeTable(T* dst, s32 stride, s32 count, DecodingContext* decodeCtx, BufferView& view, DecompContext& decompCtx) {
     if constexpr (!std::is_same_v<T, u8> && !std::is_same_v<T, u16>)
         static_assert(false, "Only supports u8 and u16");
     switch (decodeCtx->encoding) {
         case ByteStreamEncoding::_00: {
             DecodeInfo<T> info;
-            info.totalSize = size * count;
+            info.totalSize = stride * count;
             info.output = dst;
             info.count = count;
-            info.elementSize = size;
+            info.elementSize = stride;
             DecodeFunction0(decodeCtx->_10, info, view, decodeCtx->decodingTable, decodeCtx->maxIndexBitSize);
             break;
         }
         case ByteStreamEncoding::_01:
-            DecodeFunction1(dst, size, count, decompCtx, reinterpret_cast<const u32*>(decodeCtx->decodingTable), decodeCtx->maxIndexBitSize);
+            DecodeFunction1(dst, stride, count, decompCtx, reinterpret_cast<const u32*>(decodeCtx->decodingTable), decodeCtx->maxIndexBitSize);
             break;
         case ByteStreamEncoding::_02:
-            DecodeFunction2(dst, decodeCtx->repeatEncodingValue, count, size);
+            DecodeFunction2(dst, decodeCtx->repeatEncodingValue, count, stride);
             break;
         default:
             UNREACHABLE_DEFAULT_CASE

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "include/mc_StackAllocator.h"
+#include "mc_StackAllocator.h"
 
 namespace mc {
 
@@ -40,7 +40,7 @@ struct ResMeshCodecPackageHeader {
 // src is a pointer to header struct above, decompresses just the vertex + index buffers
 u32 DecompressFMSH(void* dst, size_t dstSize [[maybe_unused]], const void* src, size_t srcSize, void* workBuffer);
 // this decompresses a full .bfres.mc file
-bool DecompressMC(void* dst, size_t dstSize, const void* src, size_t srcSize, void* workBuffer, size_t workBufferSize);
+bool DecompressMC(void* dst, size_t dstSize, const void* src, size_t srcSize, void* workBuffer = nullptr, size_t workBufferSize = 0);
 
 // the following is for .chunk files (note that cave page files can be compressed either using ZStd or MeshCodec which is defined in the .crbin file)
 // in the base game, all .chunk files are MC-compressed while all .quad files are ZStd-compressed
@@ -54,7 +54,8 @@ struct ResChunkHeader {
     ResCompressionHeader compHeader;
 };
 
-bool DecompressChunk(void* dst, size_t dstSize, const void* src, size_t srcSize, void* workBuffer, size_t workBufferSize);
-bool DecompressQuad(void* dst, size_t dstSize, const void* src, size_t srcSize, void* workBuffer, size_t workBufferSize);
+bool DecompressChunk(void* dst, size_t dstSize, const void* src, size_t srcSize, void* workBuffer = nullptr, size_t workBufferSize = 0);
+std::size_t GetQuadDecompressedSize(const void* src, size_t srcSize);
+bool DecompressQuad(void* dst, size_t dstSize, const void* src, size_t srcSize, void* workBuffer = nullptr, size_t workBufferSize = 0);
 
 } // namespace mc

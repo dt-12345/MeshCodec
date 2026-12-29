@@ -2,72 +2,92 @@ CMAKE_MINIMUM_REQUIRED(VERSION 3.18)
 
 project(MeshCodec CXX)
 
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
+option(MESH_CODEC_BUILD_SHARED "Build as shared library" OFF)
+option(MESH_CODEC_BUILD_PROGRAMS "Build programs" ON)
+option(MESH_CODEC_BUILD_TESTS "Build test programs" OFF)
 
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-
-if ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU")
-    add_compile_options(-fdiagnostics-color=always)
-elseif ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang")
-    add_compile_options(-fcolor-diagnostics)
+if(MESH_CODEC_BUILD_SHARED)
+    set(MESH_CODEC_LIBRARY_TYPE SHARED)
+else()
+    set(MESH_CODEC_LIBRARY_TYPE STATIC)
 endif()
 
-add_subdirectory(lib/zstd/build/cmake)
+set(
+    MESH_CODEC_HEADERS
+        include/mc_Types.h
 
-add_library(MeshCodec
-    src/include/mc_Types.h
+        # meshoptimizer derived-ish
+        include/mc_IndexCodec.h
+        include/mc_VertexCodec.h
 
-    # meshoptimizer derived-ish
-    src/include/mc_IndexCodec.h
-    src/include/mc_VertexCodec.h
+        # zstandard
+        include/mc_Zstd.h
 
-    # zstandard
-    src/include/mc_Zstd.h
+        include/mc_AttributeCodec.h
+        include/mc_BitStream.h
+        include/mc_Codec.h
+        include/mc_CompressionFormat.h
+        include/mc_DecompContext.h
+        include/mc_Float.h
+        include/mc_IndexDecompressor.h
+        include/mc_IndexStreamContext.h
+        include/mc_StackAllocator.h
+        include/mc_StreamContext.h
+        include/mc_VertexDecompContext.h
+        include/mc_VertexDecompressor.h
 
-    src/include/mc_AttributeCodec.h
-    src/include/mc_BitStream.h
-    src/include/mc_Codec.h
-    src/include/mc_CompressionFormat.h
-    src/include/mc_DecompContext.h
-    src/include/mc_Float.h
-    src/include/mc_IndexDecompressor.h
-    src/include/mc_IndexStreamContext.h
-    src/include/mc_StackAllocator.h
-    src/include/mc_StreamContext.h
-    src/include/mc_VertexDecompContext.h
-    src/include/mc_VertexDecompressor.h
-
-    src/mc_AttributeCodec.cpp
-    src/mc_AttributeStreamInfo.cpp
-    src/mc_Codec.cpp
-    src/mc_Float.cpp
-    src/mc_IndexCodec.cpp
-    src/mc_IndexDecompressor.cpp
-    src/mc_IndexStreamContext.cpp
-    src/mc_StackAllocator.cpp
-    src/mc_VertexCodec.cpp
-    src/mc_VertexDecompContext.cpp
-    src/mc_VertexDecompressor.cpp
-    src/mc_Zstd.cpp
-
-    src/mc_MeshCodec.h
-    src/mc_MeshCodec.cpp
+        include/mc_MeshCodec.h
 )
 
-if (MSVC)
+set(
+    MESH_CODEC_SOURCES
+        src/mc_AttributeCodec.cpp
+        src/mc_AttributeStreamInfo.cpp
+        src/mc_Codec.cpp
+        src/mc_Float.cpp
+        src/mc_IndexCodec.cpp
+        src/mc_IndexDecompressor.cpp
+        src/mc_IndexStreamContext.cpp
+        src/mc_StackAllocator.cpp
+        src/mc_VertexCodec.cpp
+        src/mc_VertexDecompContext.cpp
+        src/mc_VertexDecompressor.cpp
+        src/mc_Zstd.cpp
+
+        src/mc_MeshCodec.cpp
+)
+
+add_library(MeshCodec ${MESH_CODEC_LIBRARY_TYPE} ${MESH_CODEC_SOURCES})
+
+target_compile_features(MeshCodec PUBLIC cxx_std_20)
+set_target_properties(
+    MeshCodec PROPERTIES
+        CXX_STANDARD 20
+        EXPORT_COMPILE_COMMANDS TRUE
+)
+
+target_sources(
+    MeshCodec
+    PUBLIC
+        FILE_SET HEADERS
+            BASE_DIRS
+                "${CMAKE_CURRENT_SOURCE_DIR}/include/"
+            FILES
+                ${MESH_CODEC_HEADERS}
+)
+
+if(MSVC)
     target_compile_options(MeshCodec PRIVATE /W4 /wd4244 /wd4127 /Zc:__cplusplus)
-    target_include_directories(MeshCodec SYSTEM PUBLIC lib/float16)
+    target_include_directories(MeshCodec PUBLIC lib/float16)
 else()
-    target_compile_options(MeshCodec PRIVATE -Wall -Wextra -fno-plt)
+    target_compile_options(MeshCodec PRIVATE -Wall -Wextra)
 endif()
 
-if(MINGW)
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -static-libgcc -static-libstdc++")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -static-libgcc -static-libstdc++")
-    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -static")
-endif()
+set(ZSTD_BUILD_PROGRAMS OFF)
+set(ZSTD_BUILD_SHARED OFF)
+set(ZSTD_BUILD_TESTS OFF)
+set(ZSTD_LEGACY_SUPPORT OFF)
+add_subdirectory(lib/zstd/build/cmake)
 
 target_include_directories(MeshCodec PRIVATE lib/zstd/lib)
 target_include_directories(MeshCodec PRIVATE src/include)
@@ -75,6 +95,10 @@ target_include_directories(MeshCodec PUBLIC src/)
 
 target_link_libraries(MeshCodec PRIVATE libzstd_static)
 
-if (BUILD_TESTING)
+if(MESH_CODEC_BUILD_PROGRAMS)
+    add_subdirectory(programs)
+endif()
+
+if (MESH_CODEC_BUILD_TESTS)
     add_subdirectory(tests)
 endif()

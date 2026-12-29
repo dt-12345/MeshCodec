@@ -101,10 +101,10 @@ struct CompositeBitRemainderContext {
 // stream should be at least 64 bits long
 class BitStreamReader {
 public:
-enum class Direction : s32 {
-    Backwards = -1,
-    Forwards = 1,
-};
+    enum class Direction : s32 {
+        Backwards = -1,
+        Forwards = 1,
+    };
 
     BitStreamReader() = default;
     BitStreamReader(const u64* stream) : mStream(stream), mRemainder(0), mOffset(0) {}
@@ -120,9 +120,20 @@ enum class Direction : s32 {
 
     // always backwards
     u64 Read(u32 nbits) {
+        // assume we read at least one bit
         u64 value = *mStream >> (mOffset & 0x3fu) | mRemainder;
         
+        // 8 - mOffset / 8 - 1
+        // we shift over by the maximum allowable amount based on what we read
+        // mOffset / 8 tells us how many full bytes were captured in this read by *mStream >> mOffset
+        // 8 - mOffset / 8 is the max number of bytes we could advance by
+        // we subtract 1 from this we need to preserve at least one byte to overlap the remainder properly
+        // => if we were to shift a full 8, then the remainder and newly read value would clash
         mStream = reinterpret_cast<u64*>(reinterpret_cast<uintptr_t>(mStream) - (mOffset >> 3 ^ 7));
+        // mOffset | 0x38 is equivalent to 0x38 + mOffset % 8 if mOffset < 64
+        // 0x38 preserves the minimum 1 byte overlap between the remainder and newly read value
+        // we add mOffset % 8 because those bits are covered by the remainder
+        // then subtract nbits because those bits are not covered by the remainder
         mOffset = (mOffset | 0x38u) - nbits;
         mRemainder = value << nbits;
 

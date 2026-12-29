@@ -107,16 +107,7 @@ public:
     };
 
     BitStreamReader() = default;
-    BitStreamReader(const u64* stream) : mStream(stream), mRemainder(0), mOffset(0) {}
-    BitStreamReader(const u64* stream, Direction dir) : mStream(stream), mRemainder(0), mOffset(0), mDirection(dir) {}
-
-    void SetDirection(Direction dir) {
-        mDirection = dir;
-    }
-
-    void SetStream(u64* stream) {
-        mStream = stream;
-    }
+    explicit BitStreamReader(const u64* stream, Direction dir = Direction::Backwards) : mStream(stream), mDirection(dir) {}
 
     void AdvanceStreamValue(u64 value, u32 nbits) {
         // mOffset | 0x38 is equivalent to 0x38 + mOffset % 8 if mOffset < 64
@@ -134,11 +125,21 @@ public:
         return value >> (0x40 - nbits);
     }
 
+    u64 Read(u32 nbits) {
+        return Read(nbits, mDirection);
+    }
+
     // read value from stream and advance stream pointer
     // doesn't update internal value state though
     u64 Read(Direction dir) {
         const u64 value = ReadImpl(dir);
         AdvanceStreamPos(dir);
+        return value;
+    }
+
+    u64 Read() {
+        const u64 value = ReadImpl(mDirection);
+        AdvanceStreamPos(mDirection);
         return value;
     }
 
@@ -167,10 +168,6 @@ public:
         return numZeros;
     }
 
-    u64 Read(u32 nbits) {
-        return Read(nbits, mDirection);
-    }
-
     void SetBitOffset(u32 offset) {
         mOffset = offset;
     }
@@ -185,14 +182,6 @@ public:
 
     u64 GetRemainder() const {
         return mRemainder;
-    }
-
-    const u64* GetStream() const {
-        return mStream;
-    }
-
-    bool IsReverse() const {
-        return mDirection != Direction::Forwards;
     }
 
 protected:
@@ -218,7 +207,7 @@ protected:
         AdvanceStreamValue(value, nbits);
     }
 
-    s32 CalcMoveOffset(Direction dir) const {
+    s64 CalcMoveOffset(Direction dir) const {
         // 8 - mOffset / 8 - 1
         // we shift over by the maximum allowable amount based on what we read
         // mOffset / 8 tells us how many full bytes were captured in this read by *mStream >> mOffset
@@ -232,10 +221,10 @@ protected:
         }
     }
 
-    const u64* mStream;
-    u64 mRemainder;
-    u32 mOffset;
-    Direction mDirection;
+    const u64* mStream      = nullptr;
+    u64 mRemainder          = 0;
+    u32 mOffset             = 0;
+    Direction mDirection    = Direction::Backwards;
 };
 
 } // namespace mc

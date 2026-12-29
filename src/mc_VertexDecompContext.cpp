@@ -49,10 +49,7 @@ void VertexDecompContext::ReadVertexBlockGroup(DecompContext& ctx, VertexDecompr
         allocations.bitStream = decompressor->ProcessBlock(decodeStreams.bitStream, ElementType::U8, 1, blockSizes.bitStreamSize, 0xf, ctx);
     }
 
-    bitStream.SetBitOffset(0);
-    bitStream.SetStream(reinterpret_cast<u64*>(decodeStreams.bitStream));
-    bitStream.SetRemainder(0);
-    bitStream.SetDirection(BitStreamReader::Direction::Forwards);
+    bitStream = BitStreamReader(reinterpret_cast<u64*>(decodeStreams.bitStream), BitStreamReader::Direction::Forwards);
 }
 
 u32 VertexDecompContext::ProcessVertexBlockGroup(VertexDecodeGroup** outGroups, u32* groupCount, DecompContext& ctx, VertexDecompressor* decompressor,
@@ -136,10 +133,7 @@ u32 VertexDecompContext::ProcessVertexBlockGroup(VertexDecodeGroup** outGroups, 
             allocations.bitStream = decompressor->ProcessBlock(decodeStreams.bitStream, ElementType::U8, 1, blockSizes.bitStreamSize, 0xf, ctx);
         }
 
-        bitStream.SetStream(reinterpret_cast<u64*>(decodeStreams.bitStream));
-        bitStream.SetRemainder(0);
-        bitStream.SetBitOffset(0);
-        bitStream.SetDirection(BitStreamReader::Direction::Forwards);
+        bitStream = BitStreamReader(reinterpret_cast<u64*>(decodeStreams.bitStream), BitStreamReader::Direction::Forwards);
 
         u32 vertCount = Parse(groups, numGroups, decodeStreams, bitStream, attrFlags >> 0x18, unk, format, vertexCount);
 

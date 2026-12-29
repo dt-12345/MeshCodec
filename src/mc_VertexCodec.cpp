@@ -553,66 +553,57 @@ void GenDecodingTable1(void* dst, DecompContext& ctx, s32 count0 /* how many val
     ctx.bitStream0.SetRemainder(remainder);
 }
 
-void GenDecodingTable(DecodingContext* decodeCtx, DecompContext& decompCtx) {
-    u64 remainder = decompCtx.bitStream0.GetRemainder();
-    u32 bitOffset = decompCtx.bitStream0.GetBitOffset() | 0x38;
-    u64 value = decompCtx.bitStream0.ReadBackwards() | remainder;
+static std::pair<bool, u32> ReadVarIntPart(BitStreamReader& stream, u32 nbits) {
+    const bool readNext = stream.ReadBackwards(1);
+    const u32 value = stream.ReadBackwards(nbits);
+    return std::make_pair(readNext, value);
+}
 
-    /*
-    1 bit -> do second read
-    4 bits -> count low four bits (+1 for value)
-    1 bit -> do third read
-    3 bits -> count next three bits (+1 for value)
-    1 bit -> do fourth read
-    2 bits -> count next two bits (+1 for value)
-    7 bits -> count next seven bits (+1 for value)
-    */
-    u32 bitCount;
-    if (value >> 0x3f) {
-        bitOffset -= 9;
-        remainder = value << 9;
-        bitCount = ((value >> 0x3b & 0xf) | (value >> 0x33 & 0x70)) + 0x11;
-        if (value >> 0x3a & 1) {
-            bitCount += (value >> 0x2d & 0x180) + 0x80;
-            bitOffset -= 3;
-            remainder <<= 3;
-            if (value >> 0x36 & 1) {
-                bitCount += (value >> 0x24 & 0xfe00) + 0x200;
-                bitOffset -= 7;
-                remainder <<= 7;
+void GenDecodingTable(DecodingContext* decodeCtx, DecompContext& decompCtx) {
+    // 1 bit -> do second read
+    // 4 bits -> count low four bits (+1 for value)
+    // 1 bit -> do third read
+    // 3 bits -> count next three bits (+1 for value)
+    // 1 bit -> do fourth read
+    // 2 bits -> count next two bits (+1 for value)
+    // 7 bits -> count next seven bits (+1 for value)
+    u32 valueCount = 0;
+    auto [readNext, value] = ReadVarIntPart(decompCtx.bitStream0, 4);
+    if (readNext) {
+        valueCount += value + 1;
+        auto [readNext, value] = ReadVarIntPart(decompCtx.bitStream0, 3);
+        valueCount += (value + 1) << 4;
+        if (readNext) {
+            auto [readNext, value] = ReadVarIntPart(decompCtx.bitStream0, 2);
+            valueCount += (value + 1) << (4 + 3);
+            if (readNext) {
+                value = decompCtx.bitStream0.ReadBackwards(7);
+                valueCount += (value + 1) << (4 + 3 + 2);
             }
         }
-    } else {
-        bitOffset -= 5;
-        u32 count = value >> 0x3b & 0xf;
-        remainder = value << 5;
-        if (count == 0) { // stream encoded using repeat encoding
-            u32 repeatValue = 0;
-            do { // read varint for repeated value
-                value = remainder;
-                remainder <<= 8;
-                repeatValue = ((value >> 0x38) & 0x7f) | repeatValue << 7;
-                bitOffset -= 8;
-            } while (value >> 0x3f);
-            decodeCtx->repeatEncodingValue = repeatValue;
-            decodeCtx->encoding = ByteStreamEncoding::_02;
-            decompCtx.bitStream0.SetBitOffset(bitOffset);
-            decompCtx.bitStream0.SetRemainder(remainder);
-            return;
-        } else {
-            bitCount = count + 1;
+    } else if (value == 0) {
+        u32 repeatValue = 0;
+        while (true) {
+            auto [readNext, value] = ReadVarIntPart(decompCtx.bitStream0, 7);
+            repeatValue = value | repeatValue << 7;
+            if (!readNext) {
+                break;
+            }
         }
+        decodeCtx->repeatEncodingValue = repeatValue;
+        decodeCtx->encoding = ByteStreamEncoding::_02;
+        return;
+    } else {
+        valueCount = value + 1;
     }
 
-    decodeCtx->encoding = static_cast<ByteStreamEncoding>(remainder >> 0x3f);
-    decodeCtx->maxIndexBitSize = remainder >> 0x3b & 0xf;
-    decompCtx.bitStream0.SetBitOffset(bitOffset - 5);
-    decompCtx.bitStream0.SetRemainder(remainder << 5);
+    decodeCtx->encoding = static_cast<ByteStreamEncoding>(decompCtx.bitStream0.ReadBackwards(1));
+    decodeCtx->maxIndexBitSize = decompCtx.bitStream0.ReadBackwards(4);
 
     if (decodeCtx->encoding == ByteStreamEncoding::_00) {
-        GenDecodingTable0(decodeCtx->decodingTable, bitCount, decodeCtx->maxIndexBitSize, decompCtx);
+        GenDecodingTable0(decodeCtx->decodingTable, valueCount, decodeCtx->maxIndexBitSize, decompCtx);
     } else {
-        GenDecodingTable1(decodeCtx->decodingTable, decompCtx, bitCount, decodeCtx->maxIndexBitSize);
+        GenDecodingTable1(decodeCtx->decodingTable, decompCtx, valueCount, decodeCtx->maxIndexBitSize);
     }
 }
 

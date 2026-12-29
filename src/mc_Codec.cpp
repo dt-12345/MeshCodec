@@ -108,7 +108,7 @@ void NullCodec::Decompress(DecompContext& ctx) {
 // untested because I have no test cases
 void ZStdCodec::Decompress(DecompContext& ctx) {
     size_t sizeRead = 0;
-    u32 isNotCompressed = ctx.bitStream0.Read(1);
+    u32 isNotCompressed = ctx.bitStream0.ReadBackwards(1);
     const u8* currentPos = ctx.currentPos;
     while (sizeRead < 0x25800) {
         currentPos += sizeRead;
@@ -141,7 +141,7 @@ void ZStdCodec::Decompress(DecompContext& ctx) {
 
         sizeRead += inSize;
         DecompressBlock(mDCtx, outputBuffer, outSize, currentPos, inSize, isNotCompressed);
-        isNotCompressed = ctx.bitStream0.Read(1);        
+        isNotCompressed = ctx.bitStream0.ReadBackwards(1);        
     }
     ctx.currentPos = currentPos;
 }
@@ -173,7 +173,7 @@ void MeshCodec::Decompress(DecompContext& ctx) {
             --numBlocks;
             mHasIndexBuffer = mIndexStreamContext.ParseIndexHeader(ctx);
             u32 vertexCount = meshopt::decodeVByte(ctx.currentPos);
-            u32 attrInfo = ctx.bitStream0.Read(5);
+            u32 attrInfo = ctx.bitStream0.ReadBackwards(5);
             u32 attrCount = attrInfo & 0xf;
             bool rawAttrs = attrInfo >> 4; // vertex attributes are just compressed and not encoded
             u32 outputOffset = mVertexStreamContext.totalVertexOutputSize;
@@ -186,7 +186,7 @@ void MeshCodec::Decompress(DecompContext& ctx) {
                 u32 vtxBufIdx = 0;
                 u32 maxAttrSize = 0;
                 for (u32 i = 0; i < attrCount; ++i) {
-                    u32 attrFlags = ctx.bitStream0.Read(11);
+                    u32 attrFlags = ctx.bitStream0.ReadBackwards(11);
                     u32 componentCount = (attrFlags & 3) + 1;
                     u32 componentBitSize = (attrFlags >> 4 & 0x1f) + 1;
                     u32 size = componentCount * componentBitSize;
@@ -267,7 +267,7 @@ void MeshCodec::Decompress(DecompContext& ctx) {
                 mCurrentVertexOffset = mVertexStreamContext.totalVertexOutputSize - mVertexStreamContext.vertexOutputSize;
                 goto STAGE1;
             } else {
-                mUseVertexTable = ctx.bitStream0.Read(1);
+                mUseVertexTable = ctx.bitStream0.ReadBackwards(1);
                 if (mUseVertexTable == 1) {
                     _148._00 = 0;
                     _148._04 = 0;
@@ -313,7 +313,7 @@ void MeshCodec::Decompress(DecompContext& ctx) {
                 --numBlocks;
     
                 u32 outSize = std::min(mRemainingVertexSize, 0x20000u);
-                u32 notCompressed = ctx.bitStream0.Read(1);
+                u32 notCompressed = ctx.bitStream0.ReadBackwards(1);
                 u32 inSize;
                 if (notCompressed) {
                     inSize = outSize;
@@ -340,7 +340,7 @@ void MeshCodec::Decompress(DecompContext& ctx) {
             u64* tbl = nullptr;
             u32 vertexCount = std::min(mMaxVertexCopyCount, mNumVertices - mVerticesProcessed);
 
-            if (ctx.bitStream0.DirectionalRead(1) && vertexCount) {
+            if (ctx.bitStream0.Read(1) && vertexCount) {
                 tbl = reinterpret_cast<u64*>(mStackAllocator->Alloc(vertexCount * sizeof(u64), 8));
             }
             
@@ -406,7 +406,7 @@ void MeshCodec::Decompress(DecompContext& ctx) {
                 if (count == 0) {
                     DecodeBackrefs(mVertexStreamContext, vertCount, groups, groupCount);
                 } else {
-                    u32 attrFormat = ctx.bitStream0.Read(7);
+                    u32 attrFormat = ctx.bitStream0.ReadBackwards(7);
                     u32 attrFlags = mVertexStreamContext.attrFlags[mVertexStreamContext.attrIndex];
                     AttrStreamInfo streamInfo[6];
 

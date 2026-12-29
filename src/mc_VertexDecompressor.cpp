@@ -28,7 +28,7 @@ void* VertexDecompressor::ProcessBlock(u8*& dst, ElementType elementType, s32 ta
 
     u8* output;
     void* allocation;
-    switch(ctx.bitStream0.Read(2)) {
+    switch(ctx.bitStream0.ReadBackwards(2)) {
         case 0: { // series of decoding tables but each table can be decoded into one or more output streams
             output = reinterpret_cast<u8*>(mStackAllocator->Alloc((baseOutSize + outputSize + 0xf) & 0xfffffff0, 0x10));
             allocation = output;

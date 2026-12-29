@@ -118,74 +118,57 @@ public:
         mStream = stream;
     }
 
-    // always backwards
-    u64 Read(u32 nbits) {
-        // assume we read at least one bit
-        u64 value = *mStream >> (mOffset & 0x3fu) | mRemainder;
-        
-        // 8 - mOffset / 8 - 1
-        // we shift over by the maximum allowable amount based on what we read
-        // mOffset / 8 tells us how many full bytes were captured in this read by *mStream >> mOffset
-        // 8 - mOffset / 8 is the max number of bytes we could advance by
-        // we subtract 1 from this we need to preserve at least one byte to overlap the remainder properly
-        // => if we were to shift a full 8, then the remainder and newly read value would clash
-        mStream = reinterpret_cast<u64*>(reinterpret_cast<uintptr_t>(mStream) - (mOffset >> 3 ^ 7));
+    void AdvanceStreamValue(u64 value, u32 nbits) {
         // mOffset | 0x38 is equivalent to 0x38 + mOffset % 8 if mOffset < 64
         // 0x38 preserves the minimum 1 byte overlap between the remainder and newly read value
         // we add mOffset % 8 because those bits are covered by the remainder
         // then subtract nbits because those bits are not covered by the remainder
         mOffset = (mOffset | 0x38u) - nbits;
         mRemainder = value << nbits;
+    }
 
-        return value >> (0x40u - nbits);
+    u64 Read(u32 nbits, Direction dir) {
+        // assume we read at least one bit
+        const u64 value = GetCurrentValue(dir);
+        Advance(value, nbits, dir);
+        return value >> (0x40 - nbits);
+    }
+
+    // read value from stream and advance stream pointer
+    // doesn't update internal value state though
+    u64 Read(Direction dir) {
+        const u64 value = ReadImpl(dir);
+        AdvanceStreamPos(dir);
+        return value;
+    }
+
+    // always backwards
+    u64 ReadBackwards(u32 nbits) {
+        return Read(nbits, Direction::Backwards);
     }
 
     // always forwards
     u64 ReadForwards(u32 nbits) {
-        u64 value = Swap(*mStream) >> (mOffset & 0x3fu) | mRemainder;
-
-        mStream = reinterpret_cast<u64*>(reinterpret_cast<uintptr_t>(mStream) + (mOffset >> 3 ^ 7));
-        mOffset = (mOffset | 0x38u) - nbits;
-        mRemainder = value << nbits;
-
-        return value >> (0x40u - nbits);
+        return Read(nbits, Direction::Forwards);
     }
 
-    u64 ReadRaw() {
-        u64 value = *mStream >> (mOffset & 0x3fu);
-
-        mStream = reinterpret_cast<u64*>(reinterpret_cast<uintptr_t>(mStream) - (mOffset >> 3 ^ 7));
-
-        return value;
+    u64 ReadBackwards() {
+        return Read(Direction::Backwards);
     }
 
-    u64 ReadRawForwards() {
-        u64 value = Swap(*mStream) >> (mOffset & 0x3fu);
-
-        mStream = reinterpret_cast<u64*>(reinterpret_cast<uintptr_t>(mStream) + (mOffset >> 3 ^ 7));
-
-        return value;
+    u64 ReadForwards() {
+        return Read(Direction::Forwards);
     }
 
     u64 ReadZeroes() {
-        u64 value = *mStream >> (mOffset & 0x3fu) | mRemainder;
-        u32 numZeroes = Clz(value);
-
-        mStream = reinterpret_cast<u64*>(reinterpret_cast<uintptr_t>(mStream) - (mOffset >> 3 ^ 7));
-        mOffset = (mOffset | 0x38u) - (numZeroes + 1);
-        mRemainder = value << (numZeroes + 1);
-
-        return numZeroes;
+        const u64 value = GetCurrentValue(Direction::Backwards);;
+        const u32 numZeros = Clz(value);
+        Advance(value, numZeros + 1, Direction::Backwards);
+        return numZeros;
     }
 
-    u64 DirectionalRead(u32 nbits) {
-        u64 value = (IsReverse() ? (*mStream) : Swap(*mStream)) >> (mOffset & 0x3fu) | mRemainder;
-
-        mStream = reinterpret_cast<u64*>(reinterpret_cast<uintptr_t>(mStream) + s32(IsReverse() ? -(mOffset >> 3 ^ 7) : (mOffset >> 3 ^ 7)));
-        mOffset = (mOffset | 0x38u) - nbits;
-        mRemainder = value << nbits;
-
-        return value >> (0x40u - nbits);
+    u64 Read(u32 nbits) {
+        return Read(nbits, mDirection);
     }
 
     void SetBitOffset(u32 offset) {
@@ -213,6 +196,42 @@ public:
     }
 
 protected:
+    u64 ReadImpl(Direction dir) const {
+        const u64 raw = *mStream;
+        if (dir == Direction::Forwards) {
+            return Swap(raw) >> mOffset;
+        } else {
+            return raw >> mOffset;
+        }
+    }
+
+    u64 GetCurrentValue(Direction dir) const {
+        return ReadImpl(dir) | mRemainder;
+    }
+
+    void AdvanceStreamPos(Direction dir) {
+        mStream = reinterpret_cast<u64*>(reinterpret_cast<uintptr_t>(mStream) + CalcMoveOffset(dir));
+    }
+
+    void Advance(u64 value, u32 nbits, Direction dir) {
+        AdvanceStreamPos(dir);
+        AdvanceStreamValue(value, nbits);
+    }
+
+    s32 CalcMoveOffset(Direction dir) const {
+        // 8 - mOffset / 8 - 1
+        // we shift over by the maximum allowable amount based on what we read
+        // mOffset / 8 tells us how many full bytes were captured in this read by *mStream >> mOffset
+        // 8 - mOffset / 8 is the max number of bytes we could advance by
+        // we subtract 1 from this we need to preserve at least one byte to overlap the remainder properly
+        // => if we were to shift a full 8, then the remainder and newly read value would clash
+        if (dir == Direction::Forwards) {
+            return static_cast<s32>(mOffset >> 3 ^ 7);
+        } else {
+            return -static_cast<s32>(mOffset >> 3 ^ 7);
+        }
+    }
+
     const u64* mStream;
     u64 mRemainder;
     u32 mOffset;

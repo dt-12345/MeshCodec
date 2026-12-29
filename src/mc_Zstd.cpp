@@ -70,7 +70,7 @@ u32 DecompressIndexStream(ZSTD_DCtx* dctx, DecompContext* ctx, const u8*& outBuf
     if (numBlocks) {
         for (s32 i = 0; i < numBlocks; ++i) {
             u32 inSize = meshopt::decodeVByte(ctx->currentPos);
-            offset += ProcessBlock(dctx, buffer.addr + offset, 0x20000, ctx->currentPos, inSize, ctx->bitStream0.Read(1));
+            offset += ProcessBlock(dctx, buffer.addr + offset, 0x20000, ctx->currentPos, inSize, ctx->bitStream0.ReadBackwards(1));
             ctx->currentPos += inSize;
         }
     }
@@ -81,7 +81,7 @@ u32 DecompressIndexStream(ZSTD_DCtx* dctx, DecompContext* ctx, const u8*& outBuf
 }
 
 void DecompressVertexStream(ZSTD_DCtx* dctx, void* dst, s32 dstSize, DecompContext* ctx, s32 maxBlockSize) {
-    u32 isNotCompressed = ctx->bitStream0.Read(1);
+    u32 isNotCompressed = ctx->bitStream0.ReadBackwards(1);
     s32 dstCapacity = dstSize;
 
     if (dstSize > maxBlockSize) {
@@ -99,7 +99,7 @@ void DecompressVertexStream(ZSTD_DCtx* dctx, void* dst, s32 dstSize, DecompConte
                 dstCapacity -= maxBlockSize;
                 dst = reinterpret_cast<u8*>(dst) + maxBlockSize;
             }
-            isNotCompressed = ctx->bitStream0.Read(1);
+            isNotCompressed = ctx->bitStream0.ReadBackwards(1);
         }
     }
 

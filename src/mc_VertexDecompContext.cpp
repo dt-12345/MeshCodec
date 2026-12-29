@@ -11,14 +11,14 @@
 namespace mc {
 
 void VertexDecompContext::ReadVertexBlockGroup(DecompContext& ctx, VertexDecompressor* decompressor, s32 attrCount) {
-    groupMask = ctx.bitStream0.Read(attrCount);
+    groupMask = ctx.bitStream0.ReadBackwards(attrCount);
 
     if (groupMask == 0) {
         stage = 1;
         return;
     }
 
-    stage = ctx.bitStream0.Read(1);
+    stage = ctx.bitStream0.ReadBackwards(1);
     if (stage == 1)
         return;
     
@@ -26,7 +26,7 @@ void VertexDecompContext::ReadVertexBlockGroup(DecompContext& ctx, VertexDecompr
     blockSizes.vertexCountStreamSize = meshopt::decodeVByte(ctx.currentPos);
     blockSizes.bitStreamSize = meshopt::decodeVByte(ctx.currentPos);
     blockSizes.backrefCountStreamSize = blockSizes.vertexCountStreamSize - count;
-    blockSizes.backrefOffsetStreamSize = blockSizes.vertexCountStreamSize - ctx.bitStream0.Read(0x20 - Clz(count));
+    blockSizes.backrefOffsetStreamSize = blockSizes.vertexCountStreamSize - ctx.bitStream0.ReadBackwards(0x20 - Clz(count));
 
     if (blockSizes.vertexCountStreamSize < 1) {
         decodeStreams.vertexCountStream = reinterpret_cast<u8*>(&decodeStreams.vertexCountStream);
@@ -108,7 +108,7 @@ u32 VertexDecompContext::ProcessVertexBlockGroup(VertexDecodeGroup** outGroups, 
         numGroups = blockSizes.vertexCountStreamSize;
         blockSizes.bitStreamSize = meshopt::decodeVByte(ctx.currentPos);
         blockSizes.backrefCountStreamSize = blockSizes.vertexCountStreamSize - 1;
-        blockSizes.backrefOffsetStreamSize = blockSizes.vertexCountStreamSize - ctx.bitStream0.Read(1);
+        blockSizes.backrefOffsetStreamSize = blockSizes.vertexCountStreamSize - ctx.bitStream0.ReadBackwards(1);
 
         if (blockSizes.vertexCountStreamSize < 1) {
             decodeStreams.vertexCountStream = reinterpret_cast<u8*>(&decodeStreams.vertexCountStream);

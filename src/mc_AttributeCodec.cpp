@@ -2053,7 +2053,7 @@ template <typename T>
 void DecodeTriangleTexCoords(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
     static_assert(std::is_same_v<T, s16> || std::is_same_v<T, u16>, "Invalid type");
 
-    const u32 v = ctx.decompContext->bitStream0.Read(5);
+    const u32 v = ctx.decompContext->bitStream0.ReadBackwards(5);
     
     T* deltaValues = reinterpret_cast<T*>(inputStreams[0]);
     T* baseValues = reinterpret_cast<T*>(inputStreams[1]);
@@ -2117,7 +2117,7 @@ template <typename T>
 void DecodeTriangleTexCoordsFloat(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining) {
     static_assert(std::is_same_v<T, f16> || std::is_same_v<T, f32>, "Invalid type");
 
-    const u32 v = ctx.decompContext->bitStream0.Read(5);
+    const u32 v = ctx.decompContext->bitStream0.ReadBackwards(5);
     
     u8* flipValues = inputStreams[0];
 

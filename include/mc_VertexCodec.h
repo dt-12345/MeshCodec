@@ -165,339 +165,67 @@ static void DecodeFunction0(Encoding1Struct& ctx, DecodeInfo<T>& info, BufferVie
     buffer.offset = static_cast<u32>(reinterpret_cast<uintptr_t>(inStream32) - reinterpret_cast<uintptr_t>(buffer.ptr));
 }
 
+struct FrequencyTableEntry {
+    u16 value;
+    u16 bitWidth;
+};
+static_assert(sizeof(FrequencyTableEntry) == 4);
+
 /*
-decode groups of three separated by size elements
-    x       y       z       x       y       z
-    |_______|_______|       |_______|_______|
- spaced by size elements        next group
-    spacing between groups size * 3 elements
-
-table entry:
-struct Entry { u16 value; u16 depth; };
-
-template <typename T>
-static void DecodeTriplet(T* dst, u32 stride, u32 count, DecompContext& ctx, const Entry* tbl, u32 maxIndexBitSize) {
-    const u32 shift = 64 - maxIndexBitSize; // shift required to get highest maxIndexBitSize bits
-    BitStreamReader& streams[3] = { ctx.bitStream0, ctx.bitStream1, ctx.bitStream2 };
-
-    for (u32 i = 0; i < count; ++i) {
-        BitStreamReader& stream = stream[i % 3];
-        const u32 index = static_cast<u32>(stream.ReadRaw() >> shift);
-        const auto entry = tbl[index];
-        dst[i * stride] = static_cast<T>(entry.value);
-        stream.Advance(entry.depth);
-    }
-}
+    decode groups of three separated by stride elements
+        x       y       z       x       y       z
+        |_______|_______|       |_______|_______|
+    spaced by stride elements       next group
 */
 template <typename T>
-static void DecodeFunction1(T* dst, u32 size, u32 count, DecompContext& ctx, const u32* src, u32 bitSize) {
-    if constexpr (!std::is_same_v<T, u8> && !std::is_same_v<T, u16>)
-        static_assert(false, "Only supports u8 and u16");
-    u64 shift = 0x40u - bitSize;
-    u32 offset0 = size * 2;
-    u32 offset1 = size * 3;
-    struct {
-        T* outBuf0;
-        T* outBuf1;
-        T* outBuf2;
-    } outBufs;
-    outBufs.outBuf1 = dst + size;
-    outBufs.outBuf2 = dst + offset0;
+void DecodeTriplet(T* dst, u32 stride, u32 count, DecompContext& ctx, const FrequencyTableEntry* tbl, u32 maxIndexBitSize) {
+    const u32 shift = 64 - maxIndexBitSize; // shift required to get highest maxIndexBitSize bits
 
-    CompositeBitOffsetContext bitOffsets {
-        ctx.bitStream0.GetBitOffset(), ctx.bitStream1.GetBitOffset(), ctx.bitStream2.GetBitOffset(),
-    };
-    CompositeBitRemainderContext remainders {
-        ctx.bitStream0.GetRemainder(), ctx.bitStream1.GetRemainder(), ctx.bitStream2.GetRemainder(),
+    const auto read = [&ctx, shift](u32 i) -> u64 {
+        if (i % 3 == 0) {
+            return ctx.bitStream0.ReadBackwards() | ctx.bitStream0.GetRemainder();
+        } else if (i % 3 == 1) {
+            return ctx.bitStream1.ReadForwards() | ctx.bitStream1.GetRemainder();
+        } else {
+            return ctx.bitStream2.ReadBackwards() | ctx.bitStream2.GetRemainder();
+        }
     };
 
-    T* out = dst;
-    if (count > 0xb) {
-        u64 offset2 = offset1 * 2;
-        u64 offset3 = offset1 * 3;
-        for (u32 i = count / 0xc; i != 0; --i) {
-            u64 value0 = remainders.value0 | ctx.bitStream0.ReadRaw();
-            u64 value1 = remainders.value1 | ctx.bitStream1.ReadRawForwards();
-            u64 value2 = remainders.value2 | ctx.bitStream2.ReadRaw();
-
-            u32 v0 = src[value0 >> (shift & 0x3f) & 0xffffffff]; // two u16s, bottom one is the value, top one is the number of bits in the index
-            u32 v1 = src[value1 >> (shift & 0x3f) & 0xffffffff];
-            u32 v2 = src[value2 >> (shift & 0x3f) & 0xffffffff];
-
-            out[0] = static_cast<T>(v0);
-            v0 >>= 0x10;
-            value0 <<= v0 & 0x3f;
-
-            out[size] = static_cast<T>(v1);
-            v1 >>= 0x10;
-            value1 <<= v1 & 0x3f;
-
-            out[offset0] = static_cast<T>(v2);
-            v2 >>= 0x10;
-            value2 <<= v2 & 0x3f;
-
-            u32 v3 = src[value0 >> (shift & 0x3f) & 0xffffffff];
-            u32 v4 = src[value1 >> (shift & 0x3f) & 0xffffffff];
-            u32 v5 = src[value2 >> (shift & 0x3f) & 0xffffffff];
-
-            out[offset1] = v3;
-            v3 >>= 0x10;
-            value0 <<= v3 & 0x3f;
-
-            out[size + offset1] = v4;
-            v4 >>= 0x10;
-            value1 <<= v4 & 0x3f;
-
-            out[offset0 + offset1] = v5;
-            v5 >>= 0x10;
-            value2 <<= v5 & 0x3f;
-
-            u32 v6 = src[value0 >> (shift & 0x3f) & 0xffffffff];
-            u32 v7 = src[value1 >> (shift & 0x3f) & 0xffffffff];
-            u32 v8 = src[value2 >> (shift & 0x3f) & 0xffffffff];
-
-            out[offset2] = v6;
-            v6 >>= 0x10;
-            value0 <<= v6 & 0x3f;
-
-            out[size + offset2] = v7;
-            v7 >>= 0x10;
-            value1 <<= v7 & 0x3f;
-
-            out[offset0 + offset2] = v8;
-            v8 >>= 0x10;
-            value2 <<= v8 & 0x3f;
-
-            u32 v9 = src[value0 >> (shift & 0x3f) & 0xffffffff];
-            u32 v10 = src[value1 >> (shift & 0x3f) & 0xffffffff];
-            u32 v11 = src[value2 >> (shift & 0x3f) & 0xffffffff];
-
-            out[offset3] = v9;
-            v9 >>= 0x10;
-            value0 <<= v9 & 0x3f;
-
-            out[size + offset3] = v10;
-            v10 >>= 0x10;
-            value1 <<= v10 & 0x3f;
-
-            out[offset0 + offset3] = v11;
-            v11 >>= 0x10;
-            value2 <<= v11 & 0x3f;
-
-            bitOffsets.offset0 = (bitOffsets.offset0 | 0x38) - (v0 + v3 + v6 + v9);
-            bitOffsets.offset1 = (bitOffsets.offset1 | 0x38) - (v1 + v4 + v7 + v10);
-            bitOffsets.offset2 = (bitOffsets.offset2 | 0x38) - (v2 + v5 + v8 + v11);
-
-            out += offset1 * 4;
-            ctx.bitStream0.SetBitOffset(bitOffsets.offset0);
-            ctx.bitStream1.SetBitOffset(bitOffsets.offset1);
-            ctx.bitStream2.SetBitOffset(bitOffsets.offset2);
-
-            remainders.value0 = value0;
-            remainders.value1 = value1;
-            remainders.value2 = value2;
+    const auto advance = [&ctx](u32 i, u64 value, u32 nbits) -> void {
+        if (i % 3 == 0) {
+            ctx.bitStream0.AdvanceStreamValue(value, nbits);
+        } else if (i % 3 == 1) {
+            ctx.bitStream1.AdvanceStreamValue(value, nbits);
+        } else {
+            ctx.bitStream2.AdvanceStreamValue(value, nbits);
         }
+    };
 
-        outBufs.outBuf1 = out + size;
-        outBufs.outBuf2 = out + offset0;
+    for (u32 i = 0; i < count; ++i) {
+        const u64 value = read(i);
+        const u32 index = static_cast<u32>(value >> shift);
+        const auto entry = tbl[index];
+        dst[i * stride] = static_cast<T>(entry.value);
+        advance(i, value, entry.bitWidth);
     }
-
-    u32 remaining = count % 0xc;
-    if (remaining) {
-        u64 value0 = remainders.value0 | ctx.bitStream0.ReadRaw();
-        u64 value1 = remainders.value1 | ctx.bitStream1.ReadRawForwards();
-        u64 value2 = remainders.value2 | ctx.bitStream2.ReadRaw();
-
-        bitOffsets.offset0 |= 0x38;
-        bitOffsets.offset1 |= 0x38;
-        bitOffsets.offset2 |= 0x38;
-
-        for (; remaining > 3; remaining -= 3) {
-            u32 v0 = src[value0 >> (shift & 0x3f) & 0xffffffff];
-            u32 v1 = src[value1 >> (shift & 0x3f) & 0xffffffff];
-            u32 v2 = src[value2 >> (shift & 0x3f) & 0xffffffff];
-
-            out[0] = static_cast<T>(v0);
-            v0 >>= 0x10;
-            value0 <<= v0 & 0x3f;
-
-            outBufs.outBuf1[0] = static_cast<T>(v1);
-            v1 >>= 0x10;
-            value1 <<= v1 & 0x3f;
-
-            outBufs.outBuf2[0] = static_cast<T>(v2);
-            v2 >>= 0x10;
-            value2 <<= v2 & 0x3f;
-
-            bitOffsets.offset0 -= v0;
-            bitOffsets.offset1 -= v1;
-            bitOffsets.offset2 -= v2;
-
-            remainders.value0 = value0;
-            remainders.value1 = value1;
-            remainders.value2 = value2;
-
-            out += offset1;
-            outBufs.outBuf1 += offset1;
-            outBufs.outBuf2 += offset1;
-        }
-
-        remainders.value0 = value0;
-        remainders.value1 = value1;
-        remainders.value2 = value2;
-
-        // TODO: this can just be a for loop since remaining is at least 1 here
-        u32 v0 = src[value0 >> (shift & 0x3f) & 0xffffffff];
-        out[0] = static_cast<T>(v0);
-        v0 >>= 0x10;
-        value0 <<= v0 & 0x3f;
-        remainders.value0 = value0;
-        bitOffsets.offset0 -= v0;
-
-        --remaining;
-        if (remaining) {
-            u32* offset = &bitOffsets.offset0;
-            u64* remainder = &remainders.value0;
-            T** outBuf = &outBufs.outBuf0;
-            for (; remaining != 0; --remaining) {
-                ++outBuf;
-                ++offset;
-                ++remainder;
-                
-                u32 v = src[*remainder >> (shift & 0x3f) & 0xffffffff];
-                (*outBuf)[0] = static_cast<T>(v);
-                v >>= 0x10;
-                *remainder = *remainder << (v & 0x3f);
-                *offset = *offset - v;
-            }
-        }
-    }
-
-    ctx.bitStream0.SetBitOffset(bitOffsets.offset0);
-    ctx.bitStream1.SetBitOffset(bitOffsets.offset1);
-    ctx.bitStream2.SetBitOffset(bitOffsets.offset2);
-    ctx.bitStream0.SetRemainder(remainders.value0);
-    ctx.bitStream1.SetRemainder(remainders.value1);
-    ctx.bitStream2.SetRemainder(remainders.value2);
 }
 
 template <typename T>
-static void MemSet(T* dst, u32 value, u32 count) {
-    if constexpr (!std::is_same_v<T, u8> && !std::is_same_v<T, u16>)
-        static_assert(false, "Only supports u8 and u16");
-    *dst = static_cast<T>(value);
-    dst[count - 1] = static_cast<T>(value);
-    if (count > 2) {
-        dst[1] = static_cast<T>(value);
-        dst[2] = static_cast<T>(value);
-        dst[count - 2] = static_cast<T>(value);
-        dst[count - 3] = static_cast<T>(value);
-        if (count > 6) {
-            if constexpr (std::is_same_v<T, u8>) {
-                dst[3] = static_cast<T>(value);
-                dst[count - 4] = static_cast<T>(value);
-                if (count > 8) {
-                    u32 v = static_cast<u8>(value) * 0x1010101;
-                    u32 offset = -static_cast<u32>(reinterpret_cast<uintptr_t>(dst)) & 3;
-                    u32* ptr = reinterpret_cast<u32*>(dst + offset);
-                    u32 num = (count - offset) & 0xfffffffc;
-                    u32 index = num >> 2;
-                    *ptr = v;
-                    ptr[index - 1] = v;
-                    if (num > 8) {
-                        ptr[1] = v;
-                        ptr[2] = v;
-                        ptr[index - 2] = v;
-                        ptr[index - 3] = v;
-                        if (num > 0x18) {
-                            ptr[3] = v;
-                            ptr[4] = v;
-                            ptr[5] = v;
-                            ptr[6] = v;
-                            ptr[index - 4] = v;
-                            ptr[index - 5] = v;
-                            ptr[index - 6] = v;
-                            ptr[index - 7] = v;
-                            if (num > 0x38) {
-                                u64 v64 = value * 0x101010101010101;
-                                // idk if I'm just crazy but if v = 0xffffffff, this makes v64 0xfffffffeffffffff for some reason???
-                                // u64 v64 = v | (static_cast<u64>(v) << 0x20);
-                                u32 offset = (reinterpret_cast<uintptr_t>(ptr) & 4) | 0x18;
-                                u64* ptr64 = reinterpret_cast<u64*>(reinterpret_cast<uintptr_t>(ptr) + offset);
-                                for (s32 i = -((num - offset) >> 5); i != 0; ++i) {
-                                    ptr64[0] = v64;
-                                    ptr64[1] = v64;
-                                    ptr64[2] = v64;
-                                    ptr64[3] = v64;
-                                    ptr64 += 4;
-                                }
-                            }
-                        }
-                    }
-                }
-            } else if constexpr (std::is_same_v<T, u16>) {
-                u32 v = static_cast<u16>(value) * 0x10001;
-                u32 offset = -static_cast<u32>(reinterpret_cast<uintptr_t>(dst)) & 3;
-                u32* ptr = reinterpret_cast<u32*>(reinterpret_cast<u8*>(dst) + offset);
-                u32 num = (count * 2 - offset) & 0xfffffffc;
-                u32 index = num >> 2;
-                *ptr = v;
-                ptr[index - 1] = v;
-                if (num > 8) {
-                    ptr[1] = v;
-                    ptr[2] = v;
-                    ptr[index - 2] = v;
-                    ptr[index - 3] = v;
-                    if (num > 0x18) {
-                        ptr[3] = v;
-                        ptr[4] = v;
-                        ptr[5] = v;
-                        ptr[6] = v;
-                        ptr[index - 4] = v;
-                        ptr[index - 5] = v;
-                        ptr[index - 6] = v;
-                        ptr[index - 7] = v;
-                        if (num > 0x38) {
-                            u64 v64 = value * 0x1000100010001;
-                            // u64 v64 = v | (static_cast<u64>(v) << 0x20u);
-                            u32 offset = (reinterpret_cast<uintptr_t>(ptr) & 4) | 0x18;
-                            u64* ptr64 = reinterpret_cast<u64*>(reinterpret_cast<uintptr_t>(ptr) + offset);
-                            for (s32 i = -((num - offset) >> 5); i != 0; ++i) {
-                                ptr64[0] = v64;
-                                ptr64[1] = v64;
-                                ptr64[2] = v64;
-                                ptr64[3] = v64;
-                                ptr64 += 4;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+void MemSet(T* dst, u32 value, u32 count) {
+    for (u32 i = 0; i < count; ++i) {
+        dst[i] = static_cast<T>(value);
     }
 }
 
 // copies the provided value into the buffer the provided number of times at the given stride (stride is in terms of number of elements, not bytes)
 template <typename T>
-static void DecodeFunction2(T* dst, u32 value, u32 count, u32 stride) {
-    if constexpr (!std::is_same_v<T, u8> && !std::is_same_v<T, u16>)
-        static_assert(false, "Only supports u8 and u16");
-    if (stride != 1) {
-        for (u32 i = count & 3; i != 0; --i) {
-            *dst = static_cast<T>(value);
-            dst += stride;
-        }
-        if (count > 3) {
-            for (u32 i = count >> 2; i != 0; --i) {
-                dst[0] = static_cast<T>(value);
-                dst[stride] = static_cast<T>(value);
-                dst[stride * 2] = static_cast<T>(value);
-                dst[stride * 3] = static_cast<T>(value);
-                dst += stride * 4;
-            }
-        }
-    } else {
+void DecodeRepeat(T* dst, u32 value, u32 count, u32 stride) {
+    if (stride == 1) {
         MemSet(dst, value, count);
+    } else {
+        for (u32 i = 0; i < count; ++i) {
+            dst[i * stride] = static_cast<T>(value);
+        }
     }
 }
 
@@ -517,10 +245,10 @@ static void DecodeTable(T* dst, s32 stride, s32 count, DecodingContext* decodeCt
             break;
         }
         case ByteStreamEncoding::_01:
-            DecodeFunction1(dst, stride, count, decompCtx, reinterpret_cast<const u32*>(decodeCtx->decodingTable), decodeCtx->maxIndexBitSize);
+            DecodeTriplet(dst, stride, count, decompCtx, reinterpret_cast<const FrequencyTableEntry*>(decodeCtx->decodingTable), decodeCtx->maxIndexBitSize);
             break;
         case ByteStreamEncoding::_02:
-            DecodeFunction2(dst, decodeCtx->repeatEncodingValue, count, stride);
+            DecodeRepeat(dst, decodeCtx->repeatEncodingValue, count, stride);
             break;
         default:
             UNREACHABLE_DEFAULT_CASE
@@ -552,7 +280,7 @@ static void DecodeByteStream(T* dst, s32 totalSize, s32 tblCount, u32 elementSiz
             GenDecodingTable(decodeCtx, decompCtx);
             u32 bitOffset = decompCtx.bitStream0.GetBitOffset();
             u64 remainder = decompCtx.bitStream0.GetRemainder();
-            u64 value = decompCtx.bitStream0.ReadRaw() | remainder;
+            u64 value = decompCtx.bitStream0.ReadBackwards() | remainder;
             s32 nbits = Clz(value) << 1 | 1;
             decompCtx.bitStream0.SetBitOffset((bitOffset | 0x38) - nbits);
             decompCtx.bitStream0.SetRemainder(value << nbits);

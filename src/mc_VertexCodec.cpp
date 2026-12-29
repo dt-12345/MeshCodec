@@ -1,4 +1,5 @@
 #include "mc_VertexCodec.h"
+#include "mc_BitStream.h"
 
 #include <algorithm> // std::min
 
@@ -24,6 +25,12 @@ inline T unzigzag(T v) {
 
 namespace mc {
 
+// static u32 ReadEncodedDelta(BitStreamReader& stream, u32 baseMagnitude) {
+//     // baseMagnitude is multiplied by 0x400 for extra precision
+//     const u32 magnitude = baseMagnitude / 0x400;
+
+// }
+
 u64 GenDecodingTableShifts_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32 a5, u64 bitInfo) {
     u32 bitOffset = ctx.bitStream0.GetBitOffset();
     u64 remainder = ctx.bitStream0.GetRemainder();
@@ -35,7 +42,7 @@ u64 GenDecodingTableShifts_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32
     u32 shift = bitInfo >> 0x20;
     while (count != 0) { // the control flow in this loop feels weird, there's probably a better way to do this?
         --count;
-        u64 value = ctx.bitStream0.ReadRaw() | remainder;
+        u64 value = ctx.bitStream0.ReadBackwards() | remainder;
         u32 uVar2 = unk >> 10;
         u32 nbits = uVar2 + Clz(value) * 2 + 1;
         bitOffset = (bitOffset | 0x38) - nbits;
@@ -53,7 +60,7 @@ u64 GenDecodingTableShifts_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32
 
         if (raw >> (uVar2 & 0x1f)) continue;
 
-        value = ctx.bitStream0.ReadRaw() | remainder;
+        value = ctx.bitStream0.ReadBackwards() | remainder;
         nbits = 0x20 - Clz(count);
 
         u32 i;
@@ -73,7 +80,7 @@ u64 GenDecodingTableShifts_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32
         ctx.bitStream0.SetBitOffset(bitOffset);
 
         for (; i != 0; --i) {
-            value = ctx.bitStream0.ReadRaw() | remainder;
+            value = ctx.bitStream0.ReadBackwards() | remainder;
             nbits = unk >> 10;
             remainder = value << (nbits & 0x3f);
             bitOffset = (bitOffset | 0x38) - nbits;
@@ -103,7 +110,7 @@ u64 GenDecodingTableValues_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32
 
     while (count != 0) {
         --count;
-        u64 value = ctx.bitStream0.ReadRaw() | remainder;
+        u64 value = ctx.bitStream0.ReadBackwards() | remainder;
         u32 uVar3 = unk >> 10;
         u32 nbits = uVar3 + Clz(value) * 2 + 1;
         remainder = value << nbits;
@@ -122,7 +129,7 @@ u64 GenDecodingTableValues_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32
 
         if (raw >> (uVar3 & 0x1f)) continue;
 
-        value = ctx.bitStream0.ReadRaw() | remainder;
+        value = ctx.bitStream0.ReadBackwards() | remainder;
         nbits = 0x20 - Clz(count);
 
         u32 i;
@@ -142,7 +149,7 @@ u64 GenDecodingTableValues_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32
         ctx.bitStream0.SetBitOffset(bitOffset);
 
         for (; i != 0; --i) {
-            value = ctx.bitStream0.ReadRaw() | remainder;
+            value = ctx.bitStream0.ReadBackwards() | remainder;
             nbits = unk >> 10;
             remainder = value << (nbits & 0x3f);
             bitOffset = (bitOffset | 0x38) - nbits;
@@ -174,7 +181,7 @@ void GenDecodingTable0(void* dst, s32 count0, s32 maxIndexBitSize, DecompContext
         u32 unk = 0;
         u32 accumulator = 0;
         for (s32 i = 0; i < count0; ++i) {
-            u64 value = ctx.bitStream0.ReadRaw() | remainder;
+            u64 value = ctx.bitStream0.ReadBackwards() | remainder;
             u32 nbits = (unk >> 10) + Clz(value) * 2 + 1;
             remainder = value << (nbits & 0x3f);
             bitOffset = (bitOffset | 0x38) - nbits;
@@ -345,7 +352,7 @@ void GenDecodingTable1(void* dst, DecompContext& ctx, s32 count0 /* how many val
     u32 valueIndex = 0x800 - count0;
 
     u32 bitOffset = ctx.bitStream0.GetBitOffset() | 0x38;
-    u64 remainder = ctx.bitStream0.ReadRaw() | ctx.bitStream0.GetRemainder();
+    u64 remainder = ctx.bitStream0.ReadBackwards() | ctx.bitStream0.GetRemainder();
 
     s32 bitsRemaining = count0;
     u16* out = reinterpret_cast<u16*>(dst);
@@ -372,7 +379,7 @@ void GenDecodingTable1(void* dst, DecompContext& ctx, s32 count0 /* how many val
         */
         for (s32 i = 0; i != maxIndexBitSize - 1; ++i) {
             if (bitOffset < 10) { // advance stream
-                remainder |= ctx.bitStream0.ReadRaw();
+                remainder |= ctx.bitStream0.ReadBackwards();
                 bitOffset |= 0x38;
                 ctx.bitStream0.SetBitOffset(bitOffset);
             }
@@ -418,7 +425,7 @@ void GenDecodingTable1(void* dst, DecompContext& ctx, s32 count0 /* how many val
             accumulator = 0;
         }
 
-        remainder |= ctx.bitStream0.ReadRaw();
+        remainder |= ctx.bitStream0.ReadBackwards();
         /*
             baseMagnitude tells at which power of 2 to start at
               0x000-0x3ff     0x400-0x7ff     0x800-0xbff
@@ -549,7 +556,7 @@ void GenDecodingTable1(void* dst, DecompContext& ctx, s32 count0 /* how many val
 void GenDecodingTable(DecodingContext* decodeCtx, DecompContext& decompCtx) {
     u64 remainder = decompCtx.bitStream0.GetRemainder();
     u32 bitOffset = decompCtx.bitStream0.GetBitOffset() | 0x38;
-    u64 value = decompCtx.bitStream0.ReadRaw() | remainder;
+    u64 value = decompCtx.bitStream0.ReadBackwards() | remainder;
 
     /*
     1 bit -> do second read

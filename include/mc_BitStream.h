@@ -109,15 +109,7 @@ public:
     BitStreamReader() = default;
     explicit BitStreamReader(const u64* stream, Direction dir = Direction::Backwards) : mStream(stream), mDirection(dir) {}
 
-    void AdvanceStreamValue(u64 value, u32 nbits) {
-        // mOffset | 0x38 is equivalent to 0x38 + mOffset % 8 if mOffset < 64
-        // 0x38 preserves the minimum 1 byte overlap between the remainder and newly read value
-        // we add mOffset % 8 because those bits are covered by the remainder
-        // then subtract nbits because those bits are not covered by the remainder
-        mOffset = (mOffset | 0x38u) - nbits;
-        mRemainder = value << nbits;
-    }
-
+    // Read nbits from the stream in the specified direction and advance the stream
     u64 Read(u32 nbits, Direction dir) {
         // assume we read at least one bit
         const u64 value = GetCurrentValue(dir);
@@ -125,47 +117,79 @@ public:
         return value >> (0x40 - nbits);
     }
 
+    // Read nbits from the stream in the reader's direction and advance the stream
     u64 Read(u32 nbits) {
         return Read(nbits, mDirection);
     }
 
-    // read value from stream and advance stream pointer
-    // doesn't update internal value state though
+    // Read current u64 value from stream in the specified direction and advance only the stream position
     u64 Read(Direction dir) {
         const u64 value = ReadImpl(dir);
         AdvanceStreamPos(dir);
         return value;
     }
 
+    // Read current u64 value from stream in the reader's direction and advance only the stream position
     u64 Read() {
         const u64 value = ReadImpl(mDirection);
         AdvanceStreamPos(mDirection);
         return value;
     }
 
-    // always backwards
+    // Read nbits from the stream in the backwards direction and advance the stream
     u64 ReadBackwards(u32 nbits) {
         return Read(nbits, Direction::Backwards);
     }
 
-    // always forwards
+    // Read nbits from the stream in the forwards direction and advance the stream
     u64 ReadForwards(u32 nbits) {
         return Read(nbits, Direction::Forwards);
     }
 
+    // Read current u64 value from stream in the backwards direction and advance only the stream position
     u64 ReadBackwards() {
         return Read(Direction::Backwards);
     }
 
+    // Read current u64 value from stream in the forwards direction and advance only the stream position
     u64 ReadForwards() {
         return Read(Direction::Forwards);
     }
 
-    u64 ReadZeroes() {
-        const u64 value = GetCurrentValue(Direction::Backwards);;
+    // Read until the first non-zero bit in the specified direction and advance the stream
+    // Note: consumes the non-zero bit and returns the number of zeros
+    u64 ReadZeros(Direction dir) {
+        const u64 value = GetCurrentValue(dir);;
         const u32 numZeros = Clz(value);
-        Advance(value, numZeros + 1, Direction::Backwards);
+        Advance(value, numZeros + 1, dir);
         return numZeros;
+    }
+
+    // Read until the first non-zero bit in the reader's direction and advance the stream
+    // Note: consumes the non-zero bit and returns the number of zeros
+    u64 ReadZeros() {
+        return ReadZeros(mDirection);
+    }
+
+    // Read until the first non-zero bit in the backwards direction and advance the stream
+    // Note: consumes the non-zero bit and returns the number of zeros
+    u64 ReadZerosBackwards() {
+        return ReadZeros(Direction::Backwards);
+    }
+
+    // Read until the first non-zero bit in the forwards direction and advance the stream
+    // Note: consumes the non-zero bit and returns the number of zeros
+    u64 ReadZerosForwards() {
+        return ReadZeros(Direction::Forwards);
+    }
+
+    void AdvanceStreamValue(u64 value, u32 nbits) {
+        // mOffset | 0x38 is equivalent to 0x38 + mOffset % 8 if mOffset < 64
+        // 0x38 preserves the minimum 1 byte overlap between the remainder and newly read value
+        // we add mOffset % 8 because those bits are covered by the remainder
+        // then subtract nbits because those bits are not covered by the remainder
+        mOffset = (mOffset | 0x38u) - nbits;
+        mRemainder = value << nbits;
     }
 
     void SetBitOffset(u32 offset) {

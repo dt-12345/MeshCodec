@@ -49,7 +49,7 @@ u32 IndexDecompressor::Decompress1(void* dst, IndexFormat indexFormat, u32 count
         mTrianglesRemaining -= totalTrigs;
     }
 
-    u32 compressedBlocks = mDecompContext->bitStream0.ReadZeroes();
+    u32 compressedBlocks = mDecompContext->bitStream0.ReadZerosBackwards();
     u32 indicesProcessed;
     if (compressedBlocks) {
         DecompressIndexStream(mDCtx, mDecompContext, mInputStream1, mWorkBuffer1, compressedBlocks);
@@ -87,7 +87,7 @@ u32 IndexDecompressor::Decompress2(void* dst, IndexFormat indexFormat, u32 count
 
         mTrianglesRemaining = triangles - indexCount;
 
-        u32 compressedBlocks = mDecompContext->bitStream0.ReadZeroes();
+        u32 compressedBlocks = mDecompContext->bitStream0.ReadZerosBackwards();
         if (compressedBlocks) {
             DecompressIndexStream(mDCtx, mDecompContext, mInputStream1, mWorkBuffer1, compressedBlocks);
         }
@@ -115,7 +115,7 @@ u32 IndexDecompressor::Decompress3(void* dst, IndexFormat indexFormat, u32 count
 
         mTrianglesRemaining = triangles - indexCount;
 
-        u32 compressedBlocks = mDecompContext->bitStream0.ReadZeroes();
+        u32 compressedBlocks = mDecompContext->bitStream0.ReadZerosBackwards();
         if (compressedBlocks) {
             DecompressIndexStream(mDCtx, mDecompContext, mInputStream1, mWorkBuffer1, compressedBlocks);
         }

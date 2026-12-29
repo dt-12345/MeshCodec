@@ -112,7 +112,7 @@ public:
     // Read nbits from the stream in the specified direction and advance the stream
     u64 Read(u32 nbits, Direction dir) {
         // assume we read at least one bit
-        const u64 value = GetCurrentValue(dir);
+        const u64 value = ReadImpl(dir);
         Advance(value, nbits, dir);
         return value >> (0x40 - nbits);
     }
@@ -159,7 +159,7 @@ public:
     // Read until the first non-zero bit in the specified direction and advance the stream
     // Note: consumes the non-zero bit and returns the number of zeros
     u64 ReadZeros(Direction dir) {
-        const u64 value = GetCurrentValue(dir);;
+        const u64 value = ReadImpl(dir);;
         const u32 numZeros = Clz(value);
         Advance(value, numZeros + 1, dir);
         return numZeros;
@@ -212,14 +212,10 @@ protected:
     u64 ReadImpl(Direction dir) const {
         const u64 raw = *mStream;
         if (dir == Direction::Forwards) {
-            return Swap(raw) >> mOffset;
+            return Swap(raw) >> mOffset | mRemainder;
         } else {
-            return raw >> mOffset;
+            return raw >> mOffset | mRemainder;
         }
-    }
-
-    u64 GetCurrentValue(Direction dir) const {
-        return ReadImpl(dir) | mRemainder;
     }
 
     void AdvanceStreamPos(Direction dir) {

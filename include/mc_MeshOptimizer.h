@@ -156,7 +156,22 @@ inline mc::u32 decodeIndex(const mc::u8*& data, mc::u32 last) {
 
 namespace mc {
 
+inline constexpr u32 cVertexGroupEncodingTable[26][2] = {
+    // each entry is { bitCount, baseCount }
+    // bitCount is the number of bits to read from the stream to find the number of additional vertices in the group
+    // baseCount is the base number of vertices in the group
+    { 1, 0 }, { 1, 2 }, { 1, 4 }, { 1, 6 }, { 2, 8 }, { 2, 0xc }, { 3, 0x10 }, { 3, 0x18 },
+    { 4, 0x20 }, { 5, 0x30 }, { 6, 0x50 }, { 7, 0x90 }, { 8, 0x110 }, { 9, 0x210 }, { 0xa, 0x410 },
+    { 0xb, 0x810 }, { 0xc, 0x1010 }, { 0xd, 0x2010 }, { 0xe, 0x4010 }, { 0xf, 0x8010 }, { 0x10, 0x10010 },
+    { 0x12, 0x20010 }, { 0x14, 0x60010 }, { 0x18, 0x160010 }, { 0x1c, 0x116010 }, { 0, 0x11160010 },
+};
+
+class BitStreamReader;
+struct VertexDecodeGroup;
+struct VertexDecodingStreamSet;
+
 u32 DecodeIndexBuffer0_WithTable(void* dst, s32 indexCount, u32 baseIndex, u64* tbl, u32 copied, u32 remaining, const u8*& src0, const u8*& src1, IndexFormat format);
 u32 DecodeIndexBuffer0_WithoutTable(void* dst, s32 indexCount, u32 baseIndex, const u8*& src0, const u8*& src1, IndexFormat format);
+u32 Parse(VertexDecodeGroup* groups, s32 count, VertexDecodingStreamSet& inputStreams, BitStreamReader& bitStream, u32 stride, u32 a6, u32 format, u32 a8);
 
 } // namespace mc

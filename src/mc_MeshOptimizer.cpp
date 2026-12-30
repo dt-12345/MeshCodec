@@ -1,4 +1,7 @@
+#include "mc_BitStream.h"
 #include "mc_MeshOptimizer.h"
+#include "mc_VertexDecompContext.h"
+#include "mc_VertexRemap.h"
 
 #include <algorithm>
 
@@ -553,6 +556,87 @@ u32 DecodeIndexBuffer0_WithoutTable(void* dst, s32 indexCount, u32 baseIndex, co
     }
     
     return next;
+}
+
+u32 Parse(VertexDecodeGroup* groups, s32 count, VertexDecodingStreamSet& inputStreams, BitStreamReader& bitStream, u32 stride, u32 a6, u32 format, u32 totalVertexCount) {
+    u8* vertexCountStream = inputStreams.vertexCountStream;
+    u8* backrefCountStream = inputStreams.backrefCountStream;
+    u16* backrefOffsetStream = reinterpret_cast<u16*>(inputStreams.backrefOffsetStream);
+
+    VertexDecodeGroup* baseGroup = groups - 1;
+
+    s32 totalRemaining = 0;
+    s32 vertexCount = 0;
+    if (count > 1) {
+        u32 advanceIndex = 0;
+        for (u32 i = count; i > 1; --i) {
+            u8 codepoint = *vertexCountStream++;
+            u32 vertCount = static_cast<u32>(codepoint);
+            if (codepoint > 0xf)
+                vertCount = cVertexGroupEncodingTable[codepoint - 0x10][1] + bitStream.ReadForwards(cVertexGroupEncodingTable[codepoint - 0x10][0]) + 0x10;
+            
+            codepoint = *backrefCountStream++;
+            u32 backrefs = static_cast<u32>(codepoint);
+            if (codepoint > 0xf)
+                backrefs = cVertexGroupEncodingTable[codepoint - 0x10][1] + bitStream.ReadForwards(cVertexGroupEncodingTable[codepoint - 0x10][0]) + 0x10;
+
+            u16 codepointo = *backrefOffsetStream++;
+            u32 backrefIndex = static_cast<u32>(codepointo);
+            s32 backrefOffset;
+            if (codepointo > 2) {
+                const u32 nbits = (codepointo - 3) & 0x1f;
+                const u64 value = bitStream.ReadForwards(nbits);
+                backrefOffset = (((codepointo - 3) >> 5) << a6) + ((nbits == 0 ? 0 : value) + ~(-1 << nbits)) * stride;
+                baseGroup += advanceIndex + 1;
+                advanceIndex = 0;
+            } else {
+                if (vertCount == 0)
+                    ++backrefIndex;
+
+                backrefOffset = (baseGroup - backrefIndex)->backRefOffset;
+                baseGroup += (advanceIndex + 1) & -static_cast<u32>(backrefIndex != 0);
+                advanceIndex = (advanceIndex + 1) & -static_cast<u32>(backrefIndex == 0);
+            }
+
+            groups->vertexCount = vertCount | (backrefs + format) << 0x10;
+            groups->backRefOffset = backrefOffset;
+            ++groups;
+
+            totalRemaining += vertCount + backrefs + format;
+            vertexCount += vertCount;
+        }
+    }
+
+    u8 codepoint = *vertexCountStream++;
+    u32 vertCount = static_cast<u32>(codepoint);
+    if (codepoint > 0xf)
+        vertCount = cVertexGroupEncodingTable[codepoint - 0x10][1] + bitStream.ReadForwards(cVertexGroupEncodingTable[codepoint - 0x10][0]) + 0x10;
+
+    u32 backrefCount = 0;
+    u32 backrefOffset = 0;
+    if (vertCount + totalRemaining < totalVertexCount) {
+        backrefCount = totalVertexCount - (vertCount + totalRemaining);
+        u16 codepointo = *backrefOffsetStream++;
+        u32 backrefIndex = static_cast<u32>(codepointo);
+        if (codepointo < 3) {
+            if (vertCount == 0)
+                ++backrefIndex;
+            
+            backrefOffset = (baseGroup - backrefIndex)->backRefOffset;
+        } else {
+            const u32 nbits = (codepointo - 3) & 0x1f;
+            const u64 value = bitStream.ReadForwards(nbits);
+            backrefOffset = (((codepointo - 3) >> 5) << a6) + ((nbits == 0 ? 0 : value) + ~(-1 << nbits)) * stride;
+        }
+    }
+
+    groups->vertexCount = vertCount | backrefCount << 0x10;
+    groups->backRefOffset = backrefOffset;
+    inputStreams.vertexCountStream = vertexCountStream;
+    inputStreams.backrefCountStream = backrefCountStream;
+    inputStreams.backrefOffsetStream = reinterpret_cast<u8*>(backrefOffsetStream);
+
+    return vertCount + vertexCount;
 }
 
 } // namespace mc

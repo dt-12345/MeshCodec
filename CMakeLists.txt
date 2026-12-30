@@ -38,6 +38,7 @@ set(
         include/mc_StreamContext.h
         include/mc_VertexDecompContext.h
         include/mc_VertexDecompressor.h
+        include/mc_VertexRemap.h
 
         include/mc_MeshCodec.h
 )
@@ -62,6 +63,7 @@ set(
         src/mc_VertexCodec.cpp
         src/mc_IndexRemap.cpp
         src/mc_Unknown.cpp
+        src/mc_VertexRemap.cpp
         src/mc_Zstd.cpp
 
         # not real

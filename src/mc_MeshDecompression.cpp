@@ -7,12 +7,12 @@ u32 DecompressMesh(void* dst, size_t dstSize [[maybe_unused]], const void* src, 
     const ResMeshHeader* header = reinterpret_cast<const ResMeshHeader*>(src);
 
     StreamContext indexContext{
-        .stream = reinterpret_cast<u8*>(dst),
+        .stream = static_cast<u8*>(dst),
         .size = header->indexOutputSize,
         .alignment = header->indexAlign,
     };
     StreamContext vertexContext{
-        .stream = reinterpret_cast<u8*>((reinterpret_cast<uintptr_t>(dst) + header->vertexAlign + indexContext.size - 1) & -header->vertexAlign),
+        .stream = AlignUp(static_cast<u8*>(dst) + indexContext.size, header->vertexAlign),
         .size = header->vertexOutputSize,
         .alignment = header->vertexAlign,
     };

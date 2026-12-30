@@ -51,11 +51,15 @@ static auto Decompress(const fs::path& compressedPath, void* workMem, const fs::
         return false;
     }
 
-    const auto header = reinterpret_cast<const mc::ResMeshCodecPackageHeader*>(data.data());
-    const auto decompressedSize = header->GetDecompressedSize();
+    const auto decompressedSize = mc::GetMeshCodecPackageDecompressedSize(data.data(), data.size());
+    if (decompressedSize == 0) {
+        std::cerr << "Invalid input file: " << compressedPath.string() << "\n";
+        return false;
+    }
+
     auto outputBuffer = std::vector<std::uint8_t>(decompressedSize);
 
-    if (mc::DecompressMC(outputBuffer.data(), outputBuffer.size(), data.data(), data.size(), workMem, WORK_BUFFER_SIZE)) {
+    if (mc::DecompressMeshCodecPackage(outputBuffer.data(), outputBuffer.size(), data.data(), data.size(), workMem, WORK_BUFFER_SIZE)) {
         SaveFile(outputPath, compressedPath, outputBuffer);
         return true;
     }
@@ -70,8 +74,12 @@ static auto DecompressCave(const fs::path& compressedPath, void* workMem, const 
         return false;
     }
 
-    const auto header = reinterpret_cast<const mc::ResChunkHeader*>(data.data());
-    const auto decompressedSize = header->decompressedSize;
+    const auto decompressedSize = mc::GetChunkDecompressedSize(data.data(), data.size());
+    if (decompressedSize == 0) {
+        std::cerr << "Invalid input file: " << compressedPath.string() << "\n";
+        return false;
+    }
+
     auto outputBuffer = std::vector<std::uint8_t>(decompressedSize);
 
     if (mc::DecompressChunk(outputBuffer.data(), outputBuffer.size(), data.data(), data.size(), workMem, WORK_BUFFER_SIZE)) {
@@ -90,7 +98,8 @@ static auto DecompressQuad(const fs::path& compressedPath, void* workMem, const 
     }
 
     const auto decompressedSize = mc::GetQuadDecompressedSize(data.data(), data.size());
-    if (decompressedSize) {
+    if (decompressedSize == 0) {
+        std::cerr << "Invalid input file: " << compressedPath.string() << "\n";
         return false;
     }
     auto outputBuffer = std::vector<std::uint8_t>(decompressedSize);

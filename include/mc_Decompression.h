@@ -1,6 +1,5 @@
 #pragma once
 
-#include "mc_CompressionFormat.h"
 #include "mc_StackAllocator.h"
 #include "mc_StreamContext.h"
 

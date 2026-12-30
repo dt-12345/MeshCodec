@@ -72,33 +72,31 @@ template <FileType TYPE>
 
     auto outputBuffer = std::vector<std::uint8_t>{};
     if constexpr (TYPE == FileType::BFRES) {
-        if (data.size() < sizeof(mc::ResMeshCodecPackageHeader)) {
+        const auto decompressedSize = mc::GetMeshCodecPackageDecompressedSize(data.data(), data.size());
+        if (decompressedSize == 0) {
             return {
                 TestResult::Error,
                 "Invalid input file",
             };
         }
 
-        const auto header = reinterpret_cast<const mc::ResMeshCodecPackageHeader*>(data.data());
-        const auto decompressedSize = header->GetDecompressedSize();
         outputBuffer = std::vector<std::uint8_t>(decompressedSize);
 
-        if (!mc::DecompressMC(outputBuffer.data(), outputBuffer.size(), data.data(), data.size())) {
+        if (!mc::DecompressMeshCodecPackage(outputBuffer.data(), outputBuffer.size(), data.data(), data.size())) {
             return {
                 TestResult::Error,
                 "Failed to decompress",
             };
         }
     } else if constexpr (TYPE == FileType::CHUNK) {
-        if (data.size() < sizeof(mc::ResChunkHeader)) {
+        const auto decompressedSize = mc::GetChunkDecompressedSize(data.data(), data.size());
+        if (decompressedSize == 0) {
             return {
                 TestResult::Error,
                 "Invalid input file",
             };
         }
 
-        const auto header = reinterpret_cast<const mc::ResChunkHeader*>(data.data());
-        const auto decompressedSize = header->decompressedSize;
         outputBuffer = std::vector<std::uint8_t>(decompressedSize);
 
         if (!mc::DecompressChunk(outputBuffer.data(), outputBuffer.size(), data.data(), data.size())) {

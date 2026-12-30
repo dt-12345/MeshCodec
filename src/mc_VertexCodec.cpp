@@ -25,10 +25,26 @@ inline T unzigzag(T v) {
 
 namespace mc {
 
-static u32 ReadEncodedDelta(BitStreamReader& stream, u32 baseMagnitude) {
+static constexpr u32 MagnitudeToPower(u32 magnitude) {
+    return magnitude / 0x400;
+}
+
+static constexpr u32 PowerToMagnitude(u32 power) {
+    return power * 0x400;
+}
+
+static u32 CalcEncodingBits(u64 raw, u32 power) {
+    return power + Clz(raw) * 2 + 1;
+}
+
+static u32 UnpackEncoded(u64 raw, u32 nbits, u32 power) {
+    return static_cast<u32>(raw >> (0x40 - nbits)) - (1 << power);
+}
+
+static u32 ReadEncodedDelta(BitStreamReader& stream, u32 magnitude) {
     /*
-        baseMagnitude tells at which power of 2 to start at
-        baseMagnitude is multiplied by 0x400 for extra precision
+        magnitude tells at which power of 2 to start at
+        magnitude is multiplied by 0x400 for extra precision
             0x000-0x3ff     0x400-0x7ff     0x800-0xbff
         1   0b010           N/A             N/A
         2   0b011           0b0100          N/A
@@ -40,16 +56,30 @@ static u32 ReadEncodedDelta(BitStreamReader& stream, u32 baseMagnitude) {
         8   0b0001001       0b001010        0b01100
             ...             ...             ...
     */
-    const u32 magnitude = baseMagnitude / 0x400;
+    const u32 power = MagnitudeToPower(magnitude);
     const u64 raw = stream.ReadBackwards();
-    const u32 nbits = magnitude + Clz(raw) * 2 + 1;
-    const u32 delta = static_cast<u32>(raw >> (0x40 - nbits)) - (1 << magnitude);
+    const u32 nbits = CalcEncodingBits(raw, power);
+    const u32 delta = UnpackEncoded(raw, nbits, power);
     stream.AdvanceStreamValue(raw, nbits);
     return delta;
 }
 
+static u32 ReadEncoded(BitStreamReader& stream, u32 count) {
+    const u64 raw = stream.ReadBackwards();
+    const u32 numZeros = Clz(raw);
+    const u32 maxZeroBits = std::bit_width(count);
+    if (numZeros >= maxZeroBits) {
+        stream.AdvanceStreamValue(raw, maxZeroBits);
+        return count;
+    } else {
+        const u32 nbits = CalcEncodingBits(raw, 0);
+        stream.AdvanceStreamValue(raw, nbits);
+        return UnpackEncoded(raw, nbits, 0);
+    }
+}
+
 static u32 CalcMagnitudeValue(u32 delta) {
-    return std::bit_width(delta) * 0x400;
+    return PowerToMagnitude(std::bit_width(delta));
 }
 
 static u32 UpdateMagnitude(u32 magnitude, u32 delta, u32 deltaWeight = 4) {
@@ -58,152 +88,80 @@ static u32 UpdateMagnitude(u32 magnitude, u32 delta, u32 deltaWeight = 4) {
     return magnitude * (0x10 - deltaWeight) / 0x10 +  CalcMagnitudeValue(delta) * deltaWeight / 0x10;
 }
 
-u64 GenDecodingTableShifts_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32 a5, u64 bitInfo) {
-    u32 bitOffset = ctx.bitStream0.GetBitOffset();
-    u64 remainder = ctx.bitStream0.GetRemainder();
+u64 GenDecodingTableShifts_(u16* dst, u32 count, DecompContext& ctx, u32 initialPower, u32 deltaWeight, u64 bitInfo) {
+    u32 base = 0;
 
-    s32 unkValue = 0;
-
-    u32 unk = a4 << 10;
+    u32 magnitude = initialPower << 10;
     u32 bits = bitInfo & 0xffffffff;
     u32 shift = bitInfo >> 0x20;
     while (count != 0) { // the control flow in this loop feels weird, there's probably a better way to do this?
         --count;
-        ctx.bitStream0.SetRemainder(remainder);
-        u64 value = ctx.bitStream0.ReadBackwards();
-        u32 uVar2 = unk >> 10;
-        u32 nbits = uVar2 + Clz(value) * 2 + 1;
-        bitOffset = (bitOffset | 0x38) - nbits;
-        ctx.bitStream0.SetBitOffset(bitOffset);
-        remainder = value << nbits;
-        ctx.bitStream0.SetRemainder(remainder);
-        u32 raw = (-1 << (uVar2 & 0x1f)) + unkValue + (value >> (0x40 - nbits));
-        bits += meshopt::unzigzag(raw);
+        const u32 power = MagnitudeToPower(magnitude);
+        const u32 delta = base + ReadEncodedDelta(ctx.bitStream0, magnitude);
+        bits += meshopt::unzigzag(delta);
         shift -= bits;
         *dst++ = static_cast<u16>(bits);
 
         if (count == 0) break;
 
-        unkValue = 0;
-        unk = std::min(0x8000 - 0x400 * Clz(shift), (unk * (0x10 - a5) + (0x8000 - 0x400 * Clz(raw)) * a5) >> 4);
+        base = 0;
+        magnitude = std::min(CalcMagnitudeValue(shift), UpdateMagnitude(magnitude, delta, deltaWeight));
 
-        if (raw >> (uVar2 & 0x1f)) continue;
+        if (delta >> power) continue;
 
-        value = ctx.bitStream0.ReadBackwards();
-        nbits = 0x20 - Clz(count);
-
-        u32 i;
-        if (Clz(value) >= nbits) {
-            remainder = value << nbits;
-            bitOffset = (bitOffset | 0x38) - nbits;
-            i = count;
-            count = 0;
-        } else {
-            nbits = Clz(value) << 1 | 1;
-            remainder = value << nbits;
-            bitOffset = (bitOffset | 0x38) - nbits;
-            i = (value >> (0x40 - nbits)) - 1;
-            count -= i;
-        }
-
-        ctx.bitStream0.SetRemainder(remainder);
-        ctx.bitStream0.SetBitOffset(bitOffset);
+        u32 i = ReadEncoded(ctx.bitStream0, count);
+        count -= i;
 
         for (; i != 0; --i) {
-            value = ctx.bitStream0.ReadBackwards();
-            nbits = unk >> 10;
-            remainder = value << (nbits & 0x3f);
-            bitOffset = (bitOffset | 0x38) - nbits;
-            ctx.bitStream0.SetRemainder(remainder);
-            ctx.bitStream0.SetBitOffset(bitOffset);
-            raw = (value >> 1) >> (0x3f - nbits);
-            bits += meshopt::unzigzag(raw);
+            const u32 nbits = MagnitudeToPower(magnitude);
+            const u32 raw = ctx.bitStream0.ReadBackwards(nbits);
+            const u32 delta = nbits == 0 ? 0 : raw;
+            bits += meshopt::unzigzag(delta);
             shift -= bits;
             *dst++ = static_cast<u16>(bits);
-            unk = std::min(0x8000 - 0x400 * Clz(shift), (unk * (0x10 - a5) + (0x8000 - 0x400 * Clz(raw)) * a5) >> 4);
+            magnitude = std::min(CalcMagnitudeValue(shift), UpdateMagnitude(magnitude, delta, deltaWeight));
         }
 
-        unkValue = 1 << (unk >> 10);
+        base = 1 << MagnitudeToPower(magnitude);
     }
-
-    ctx.bitStream0.SetBitOffset(bitOffset);
-    ctx.bitStream0.SetRemainder(remainder);
 
     return bits | static_cast<u64>(shift) << 0x20;
 }
 
-u64 GenDecodingTableValues_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32 deltaWeight, u32 base) {
-    u32 bitOffset = ctx.bitStream0.GetBitOffset();
-    u64 remainder = ctx.bitStream0.GetRemainder();
-
-    s32 unkValue = 0;
-    u32 unk = a4 << 10;
+u64 GenDecodingTableValues_(u16* dst, u32 count, DecompContext& ctx, u32 initialPower, u32 deltaWeight, u32 bits) {
+    u32 base = 0;
+    u32 magnitude = initialPower << 10;
 
     while (count != 0) {
         --count;
-        ctx.bitStream0.SetRemainder(remainder);
-        u64 value = ctx.bitStream0.ReadBackwards();
-        u32 uVar3 = unk >> 10;
-        u32 nbits = uVar3 + Clz(value) * 2 + 1;
-        remainder = value << nbits;
-        bitOffset = (bitOffset | 0x38) - nbits;
-        ctx.bitStream0.SetRemainder(remainder);
-        ctx.bitStream0.SetBitOffset(bitOffset);
-        u32 raw = (-1 << (uVar3 & 0x1f)) + unkValue + (value >> (0x40 - nbits));
-        base += raw;
-        *dst = static_cast<u16>(base);
-        ++base;
-        ++dst;
+        const u32 power = MagnitudeToPower(magnitude);
+        const u32 delta = base + ReadEncodedDelta(ctx.bitStream0, magnitude);
+        bits += delta;
+        *dst++ = static_cast<u16>(bits++);
 
         if (count == 0) break;
 
-        unkValue = 0;
-        unk = UpdateMagnitude(unk, raw, deltaWeight);
+        base = 0;
+        magnitude = UpdateMagnitude(magnitude, delta, deltaWeight);
 
-        if (raw >> (uVar3 & 0x1f)) continue;
+        if (delta >> power) continue;
 
-        value = ctx.bitStream0.ReadBackwards();
-        nbits = 0x20 - Clz(count);
-
-        u32 i;
-        if (Clz(value) >= nbits) {
-            remainder = value << (nbits & 0x3f);
-            bitOffset = (bitOffset | 0x38) - nbits;
-            i = count;
-            count = 0;
-        } else {
-            nbits = Clz(value) << 1 | 1;
-            remainder = value << (nbits & 0x3f);
-            bitOffset = (bitOffset | 0x38) - nbits;
-            i = (value >> (0x40 - nbits)) - 1;
-            count -= i;
-        }
-
-        ctx.bitStream0.SetRemainder(remainder);
-        ctx.bitStream0.SetBitOffset(bitOffset);
+        u32 i = ReadEncoded(ctx.bitStream0, count);
+        count -= i;
 
         for (; i != 0; --i) {
-            value = ctx.bitStream0.ReadBackwards();
-            nbits = unk >> 10;
-            remainder = value << (nbits & 0x3f);
-            bitOffset = (bitOffset | 0x38) - nbits;
-            ctx.bitStream0.SetRemainder(remainder);
-            ctx.bitStream0.SetBitOffset(bitOffset);
-            raw = (value >> 1) >> (0x3f - nbits);
-            base += raw;
-            *dst = base;
-            ++base;
-            ++dst;
-            unk = UpdateMagnitude(unk, raw, deltaWeight);
+            const u32 nbits = MagnitudeToPower(magnitude);
+            const u32 raw = ctx.bitStream0.ReadBackwards(nbits);
+            const u32 delta = nbits == 0 ? 0 : raw;
+            bits += delta;
+            *dst++ = static_cast<u16>(bits++);
+            magnitude = UpdateMagnitude(magnitude, delta, deltaWeight);
         }
 
-        unkValue = 1 << (unk >> 10 & 0x1f);
+        base = 1 << MagnitudeToPower(magnitude);
     }
 
-    ctx.bitStream0.SetBitOffset(bitOffset);
-    ctx.bitStream0.SetRemainder(remainder);
-
-    return base;
+    return bits;
 }
 
 void GenDecodingTable0(void* dst, s32 count0, s32 maxIndexBitSize, DecompContext& ctx) {
@@ -222,12 +180,12 @@ void GenDecodingTable0(void* dst, s32 count0, s32 maxIndexBitSize, DecompContext
     } else {
         GenDecodingTableValues_(values, count0, ctx, 0, 3, 0);
     }
-    const u32 unk = count0 < 0xb ? 0xf : 0xe;
+    const u32 deltaWeight = count0 < 0xb ? 0xf : 0xe;
     s32 max = 1 << maxIndexBitSize;
     const s32 someCount = count0 != 0 ? max / count0 : 0;
     if (maxIndexBitSize < 4)
         maxIndexBitSize = 3;
-    GenDecodingTableShifts_(shifts, count0 - 1, ctx, maxIndexBitSize - 2, unk, someCount | (static_cast<u64>(max) << 0x20));
+    GenDecodingTableShifts_(shifts, count0 - 1, ctx, maxIndexBitSize - 2, deltaWeight, someCount | (static_cast<u64>(max) << 0x20));
 
     u16* out0 = reinterpret_cast<u16*>(dst);
     u16* out1 = reinterpret_cast<u16*>(dst) + 0x1000;

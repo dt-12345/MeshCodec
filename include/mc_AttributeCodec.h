@@ -1,6 +1,6 @@
 #pragma once
 
-#include "mc_VertexDecompContext.h"
+#include "mc_VertexBuffer.h"
 
 namespace mc {
 

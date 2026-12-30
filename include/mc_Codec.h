@@ -5,7 +5,7 @@
 #include "mc_IndexDecompressor.h"
 #include "mc_IndexBuffer.h"
 #include "mc_StreamContext.h"
-#include "mc_VertexDecompContext.h"
+#include "mc_VertexBuffer.h"
 
 #include "zstd.h"
 
@@ -79,7 +79,7 @@ private:
     StackAllocator* mStackAllocator;
     u8* mEncodedAttributeStreams[6];
     void* mAttributeStreamAllocations[6];
-    VertexDecompContext mVertexDecompContext;
+    VertexBuffer mVertexBuffer;
     u8* mVertexOutputBuffer;
     ZSTD_DCtx* mDCtx;
     u32 mVerticesProcessed;

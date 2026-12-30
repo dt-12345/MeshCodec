@@ -23,7 +23,7 @@ struct VertexDecodeGroup {
     }
 };
 
-struct VertexDecompContext {
+struct VertexBuffer {
     VertexDecodeGroup* groups;
     u32 numGroups;
     u32 stage; // 0 = reading group encoding info, 1 = decompressing group block, 2 = invalid

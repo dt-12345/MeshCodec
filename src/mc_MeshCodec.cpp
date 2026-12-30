@@ -29,10 +29,10 @@ void MeshCodec::Initialize(const StreamContext* indexStream, const StreamContext
     mIndexBuffer.streamContext.alignment = indexStream->alignment;
     mHasIndexBuffer = false;
 
-    mVertexDecompContext.groupMask = 0;
-    mVertexDecompContext.groups = nullptr;
-    mVertexDecompContext.numGroups = 0;
-    mVertexDecompContext.stage = 2;
+    mVertexBuffer.groupMask = 0;
+    mVertexBuffer.groups = nullptr;
+    mVertexBuffer.numGroups = 0;
+    mVertexBuffer.stage = 2;
 
     mVertexOutputBuffer = vertexStream->stream;
     mVertexStreamContext.outputBuffer = vertexStream->stream;
@@ -288,7 +288,7 @@ void MeshCodec::Decompress(DecompContext& ctx) {
             mVertexStreamContext.decompContext = &ctx;
             mVertexStreamContext.baseVertexIndex = mVerticesProcessed;
             mVertexStreamContext.outputBuffer = mVertexOutputBuffer;
-            mVertexDecompContext.ReadVertexBlockGroup(ctx, &mVertexDecompressor, mVertexStreamContext.attrCount);
+            mVertexBuffer.ReadVertexBlockGroup(ctx, &mVertexDecompressor, mVertexStreamContext.attrCount);
             mVertexStreamContext.attrIndex = 0;
         }
         // fallthrough to stage 5 
@@ -307,7 +307,7 @@ void MeshCodec::Decompress(DecompContext& ctx) {
                 u32 vertCount = std::min(mMaxVertexCopyCount, mNumVertices - mVerticesProcessed);
                 VertexDecodeGroup* groups = nullptr;
                 u32 groupCount = 0;
-                s32 count = mVertexDecompContext.ProcessVertexBlockGroup(&groups, &groupCount, ctx, &mVertexDecompressor, mVertexStreamContext, vertCount, mStackAllocator);
+                s32 count = mVertexBuffer.ProcessVertexBlockGroup(&groups, &groupCount, ctx, &mVertexDecompressor, mVertexStreamContext, vertCount, mStackAllocator);
 
                 if (count == 0) {
                     DecodeBackrefs(mVertexStreamContext, vertCount, groups, groupCount);
@@ -338,10 +338,10 @@ void MeshCodec::Decompress(DecompContext& ctx) {
 
                 --numBlocks;
                 
-                mVertexDecompContext.FinishGroupProcessing(mStackAllocator);
+                mVertexBuffer.FinishGroupProcessing(mStackAllocator);
             }
 
-            mVertexDecompContext.Reset(mStackAllocator);
+            mVertexBuffer.Reset(mStackAllocator);
             mVerticesProcessed += std::min(mNumVertices - mVerticesProcessed, mMaxVertexCopyCount);
             if (mVertexStreamContext.vertexBufferTable) {
                 mStackAllocator->Free(mVertexStreamContext.vertexBufferTable);

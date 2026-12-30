@@ -18,7 +18,6 @@ set(
 
         # meshoptimizer derived-ish
         include/mc_IndexCodec.h
-        include/mc_VertexCodec.h
 
         # zstandard
         include/mc_Zstd.h
@@ -37,7 +36,7 @@ set(
         include/mc_MeshOptimizer.h
         include/mc_StackAllocator.h
         include/mc_StreamContext.h
-        include/mc_VertexDecompContext.h
+        include/mc_VertexBuffer.h
         include/mc_VertexRemap.h
 
         include/mc_MeshCodec.h
@@ -51,7 +50,7 @@ set(
         src/mc_IndexBuffer.cpp
         src/mc_IndexCodec.cpp
         src/mc_IndexDecompressor.cpp
-        src/mc_VertexDecompContext.cpp
+        src/mc_VertexBuffer.cpp
         src/mc_AttributeStreamInfo.cpp
         src/mc_AttributeCodec.cpp
         src/mc_NullCodec.cpp

@@ -2,11 +2,11 @@
 #include "mc_Entropy.h"
 #include "mc_MeshOptimizer.h"
 #include "mc_StackAllocator.h"
-#include "mc_VertexDecompContext.h"
+#include "mc_VertexBuffer.h"
 
 namespace mc {
 
-void VertexDecompContext::ReadVertexBlockGroup(DecompContext& ctx, VertexDecompressor* decompressor, s32 attrCount) {
+void VertexBuffer::ReadVertexBlockGroup(DecompContext& ctx, VertexDecompressor* decompressor, s32 attrCount) {
     groupMask = ctx.bitStream0.ReadBackwards(attrCount);
 
     if (groupMask == 0) {
@@ -48,7 +48,7 @@ void VertexDecompContext::ReadVertexBlockGroup(DecompContext& ctx, VertexDecompr
     bitStream = BitStreamReader(reinterpret_cast<u64*>(decodeStreams.bitStream), BitStreamReader::Direction::Forwards);
 }
 
-void VertexDecompContext::Reset(StackAllocator* allocator) {
+void VertexBuffer::Reset(StackAllocator* allocator) {
     if (stage == 0) {
         allocator->Free(allocations.bitStream);
         allocator->Free(allocations.backrefOffsetStream);
@@ -60,7 +60,7 @@ void VertexDecompContext::Reset(StackAllocator* allocator) {
     groupMask = 0;
 }
 
-u32 VertexDecompContext::ProcessVertexBlockGroup(VertexDecodeGroup** outGroups, u32* groupCount, DecompContext& ctx, VertexDecompressor* decompressor,
+u32 VertexBuffer::ProcessVertexBlockGroup(VertexDecodeGroup** outGroups, u32* groupCount, DecompContext& ctx, VertexDecompressor* decompressor,
                                                     VertexStreamContext& streamCtx, s32 vertexCount, StackAllocator* allocator) {
     u32 oldMask = groupMask;
     groupMask >>= 1;
@@ -156,7 +156,7 @@ u32 VertexDecompContext::ProcessVertexBlockGroup(VertexDecodeGroup** outGroups, 
     }
 }
 
-void VertexDecompContext::FinishGroupProcessing(StackAllocator* allocator) {
+void VertexBuffer::FinishGroupProcessing(StackAllocator* allocator) {
     if ((stage == 0 || stage == 1) && groups) {
         allocator->Free(groups);
         groups = nullptr;

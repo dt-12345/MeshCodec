@@ -1,6 +1,6 @@
 #include "mc_BitStream.h"
 #include "mc_MeshOptimizer.h"
-#include "mc_VertexDecompContext.h"
+#include "mc_VertexBuffer.h"
 #include "mc_VertexRemap.h"
 
 #include <algorithm>

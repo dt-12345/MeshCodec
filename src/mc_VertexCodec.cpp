@@ -48,10 +48,14 @@ static u32 ReadEncodedDelta(BitStreamReader& stream, u32 baseMagnitude) {
     return delta;
 }
 
-static u32 UpdateMagnitude(u32 magnitude, u32 delta) {
-    // estimate the next required delta value
-    // 0.75 * magnitude + 0.25 * ceil(log2(delta + 1)) * 256
-    return magnitude * 3 / 4 +  std::bit_width(delta) * 0x100;
+static u32 CalcMagnitudeValue(u32 delta) {
+    return std::bit_width(delta) * 0x400;
+}
+
+static u32 UpdateMagnitude(u32 magnitude, u32 delta, u32 deltaWeight = 4) {
+    // deltaWeight should be between 0 and 16
+    // ex. deltaWeight = 4 => 0.75 * magnitude + 0.25 * ceil(log2(delta + 1)) * 256
+    return magnitude * (0x10 - deltaWeight) / 0x10 +  CalcMagnitudeValue(delta) * deltaWeight / 0x10;
 }
 
 u64 GenDecodingTableShifts_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32 a5, u64 bitInfo) {
@@ -128,7 +132,7 @@ u64 GenDecodingTableShifts_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32
     return bits | static_cast<u64>(shift) << 0x20;
 }
 
-u64 GenDecodingTableValues_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32 a5, u32 base) {
+u64 GenDecodingTableValues_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32 deltaWeight, u32 base) {
     u32 bitOffset = ctx.bitStream0.GetBitOffset();
     u64 remainder = ctx.bitStream0.GetRemainder();
 
@@ -154,7 +158,7 @@ u64 GenDecodingTableValues_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32
         if (count == 0) break;
 
         unkValue = 0;
-        unk = (unk * (0x10 - a5) + (0x8000 - Clz(raw) * 0x400) * a5) >> 4;
+        unk = UpdateMagnitude(unk, raw, deltaWeight);
 
         if (raw >> (uVar3 & 0x1f)) continue;
 
@@ -190,7 +194,7 @@ u64 GenDecodingTableValues_(u16* dst, u32 count, DecompContext& ctx, u32 a4, u32
             *dst = base;
             ++base;
             ++dst;
-            unk = (unk * (0x10 - a5) + (0x8000 - Clz(raw) * 0x400) * a5) >> 4;
+            unk = UpdateMagnitude(unk, raw, deltaWeight);
         }
 
         unkValue = 1 << (unk >> 10 & 0x1f);

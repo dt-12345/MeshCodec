@@ -1,6 +1,5 @@
 #include "mc_VertexDecompContext.h"
 #include "mc_VertexDecompressor.h"
-#include "mc_VertexCodec.h"
 #include "mc_DecompContext.h"
 #include "mc_StackAllocator.h"
 
@@ -9,6 +8,16 @@
 #include <cstring> // std::memset
 
 namespace mc {
+
+static constexpr u32 cVertexGroupEncodingTable[26][2] = {
+    // each entry is { bitCount, baseCount }
+    // bitCount is the number of bits to read from the stream to find the number of additional vertices in the group
+    // baseCount is the base number of vertices in the group
+    { 1, 0 }, { 1, 2 }, { 1, 4 }, { 1, 6 }, { 2, 8 }, { 2, 0xc }, { 3, 0x10 }, { 3, 0x18 },
+    { 4, 0x20 }, { 5, 0x30 }, { 6, 0x50 }, { 7, 0x90 }, { 8, 0x110 }, { 9, 0x210 }, { 0xa, 0x410 },
+    { 0xb, 0x810 }, { 0xc, 0x1010 }, { 0xd, 0x2010 }, { 0xe, 0x4010 }, { 0xf, 0x8010 }, { 0x10, 0x10010 },
+    { 0x12, 0x20010 }, { 0x14, 0x60010 }, { 0x18, 0x160010 }, { 0x1c, 0x116010 }, { 0, 0x11160010 },
+};
 
 void VertexDecompContext::ReadVertexBlockGroup(DecompContext& ctx, VertexDecompressor* decompressor, s32 attrCount) {
     groupMask = ctx.bitStream0.ReadBackwards(attrCount);

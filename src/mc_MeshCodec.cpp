@@ -49,13 +49,6 @@ void MeshCodec::Initialize(const StreamContext* indexStream, const StreamContext
     mStage = 0;
 }
 
-void MeshCodec::Finalize() {
-    mVertexDecompressor.Finalize();
-    mIndexDecompressor.Finalize();
-
-    mStackAllocator->Free(mDCtx);
-}
-
 void MeshCodec::Decompress(DecompContext& ctx) {
     u32 numBlocks = meshopt::decodeVByte(ctx.currentPos);
 
@@ -367,6 +360,13 @@ void MeshCodec::Decompress(DecompContext& ctx) {
 
     mStage = 0;
     return;
+}
+
+void MeshCodec::Finalize() {
+    mVertexDecompressor.Finalize();
+    mIndexDecompressor.Finalize();
+
+    mStackAllocator->Free(mDCtx);
 }
 
 } // namespace mc

@@ -20,14 +20,6 @@ void ZStdCodec::Initialize(const StreamContext* indexStream, const StreamContext
     mVertexOutputBuffer = vertexStream->stream;
 }
 
-void ZStdCodec::Finalize() {
-    mStackAllocator->Free(mDCtx);
-    mStackAllocator = nullptr;
-    mVertexOutputBuffer = nullptr;
-    mDCtx = nullptr;
-    mIndexOutputBuffer = nullptr;
-}
-
 // untested because I have no test cases
 void ZStdCodec::Decompress(DecompContext& ctx) {
     size_t sizeRead = 0;
@@ -67,6 +59,14 @@ void ZStdCodec::Decompress(DecompContext& ctx) {
         isNotCompressed = ctx.bitStream0.ReadBackwards(1);        
     }
     ctx.currentPos = currentPos;
+}
+
+void ZStdCodec::Finalize() {
+    mStackAllocator->Free(mDCtx);
+    mStackAllocator = nullptr;
+    mVertexOutputBuffer = nullptr;
+    mDCtx = nullptr;
+    mIndexOutputBuffer = nullptr;
 }
 
 } // namespace mc

@@ -14,8 +14,6 @@ void NullCodec::Initialize(const StreamContext* indexStream, const StreamContext
     mVertexOutputBuffer = vertexStream->stream;
 }
 
-void NullCodec::Finalize() {}
-
 // untested because I have no test cases
 void NullCodec::Decompress(DecompContext& ctx) {
     if (mRemainingIndexSize != 0) {
@@ -36,5 +34,7 @@ void NullCodec::Decompress(DecompContext& ctx) {
         mVertexOutputBuffer += size;
     }
 }
+
+void NullCodec::Finalize() {}
 
 } // namespace mc

@@ -5,6 +5,7 @@
 
 #include "mc_IndexCodec.h"
 
+#include <algorithm>
 #include <cstring> // std::memset
 
 namespace mc {

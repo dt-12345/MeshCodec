@@ -5,6 +5,8 @@
 
 #include "mc_Zstd.h"
 
+#include <algorithm>
+
 namespace mc {
 
 void VertexDecompressor::Initialize(u32, ZSTD_DCtx* dctx, StackAllocator* allocator) {

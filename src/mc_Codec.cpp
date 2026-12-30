@@ -5,6 +5,7 @@
 #include "mc_Zstd.h"
 #include "mc_IndexCodec.h"
 
+#include <algorithm>
 #include <cstring> // std::memcpy
 
 namespace mc {

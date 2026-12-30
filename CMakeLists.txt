@@ -28,6 +28,7 @@ set(
         include/mc_Codec.h
         include/mc_CompressionFormat.h
         include/mc_DecompContext.h
+        include/mc_Decompression.h
         include/mc_Float.h
         include/mc_IndexDecompressor.h
         include/mc_IndexStreamContext.h
@@ -44,6 +45,7 @@ set(
         src/mc_AttributeCodec.cpp
         src/mc_AttributeStreamInfo.cpp
         src/mc_Codec.cpp
+        src/mc_Decompression.cpp
         src/mc_Float.cpp
         src/mc_IndexCodec.cpp
         src/mc_IndexDecompressor.cpp
@@ -54,7 +56,7 @@ set(
         src/mc_VertexDecompressor.cpp
         src/mc_Zstd.cpp
 
-        src/mc_MeshCodec.cpp
+        src/mc_Utility.cpp
 )
 
 add_library(MeshCodec ${MESH_CODEC_LIBRARY_TYPE} ${MESH_CODEC_SOURCES})

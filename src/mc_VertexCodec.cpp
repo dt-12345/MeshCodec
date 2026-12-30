@@ -96,7 +96,7 @@ static Context DecodeTableValuesWithContext(u16* dst, u32 count, DecompContext& 
     return ctx;
 }
 
-void GenDecodingTable0(DecodingTable* tbl, s32 valueCount, s32 maxIndexBitSize, DecompContext& ctx) {
+static void GenDecodingTable0(DecodingTable* tbl, s32 valueCount, s32 maxIndexBitSize, DecompContext& ctx) {
     u16* values = reinterpret_cast<u16*>(tbl->values + TABLE_SIZE) - valueCount;
     u16* valueCounts = reinterpret_cast<u16*>(tbl->entries + TABLE_SIZE) - valueCount;
 
@@ -169,7 +169,7 @@ void GenDecodingTable0(DecodingTable* tbl, s32 valueCount, s32 maxIndexBitSize, 
 
     N <= 10 (any more and we spill into the work area)
 */
-void GenFrequencyTable(FrequencyTable* tbl, DecompContext& ctx, u32 valueCount, u32 maxIndexBitSize) {
+static void GenFrequencyTable(FrequencyTable* tbl, DecompContext& ctx, u32 valueCount, u32 maxIndexBitSize) {
     const u32 valueCountScratchStartIndex = TABLE_SIZE - maxIndexBitSize;
     const u32 valueScratchStartIndex = TABLE_SIZE - valueCount;
 

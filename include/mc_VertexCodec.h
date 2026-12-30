@@ -115,9 +115,9 @@ static_assert(sizeof(DecodingContext) == 0x3080);
 template <typename T>
 struct DecodeInfo {
     T* output;
-    s32 totalSize;
-    s32 count;
-    s32 elementSize;
+    u32 totalSize;
+    u32 count;
+    u32 stride;
 };
 
 struct BufferView {
@@ -128,88 +128,53 @@ struct BufferView {
 
 void GenDecodingTable(DecodingContext* decodeCtx, DecompContext& decompCtx);
 
+inline constexpr u32 ExtractLowestSetBit(u32 value) {
+    return value & -value;
+}
+
+inline constexpr u32 UnsetLowestSetBit(u32 value) {
+    return value ^ ExtractLowestSetBit(value);
+}
+
 template <typename T>
-static void DecodeFunction0(Encoding1Struct& ctx, DecodeInfo<T>& info, BufferView& buffer, const u16* tbl, u32 bitSize) {
+static void DecodeFunction0(Encoding1Struct& ctx, DecodeInfo<T>& info, BufferView& buffer, const u16* tbl, u32 indexBitSize) {
     const u8* inStream = buffer.ptr + buffer.offset;
-    u32 unk = ctx._20 & 0xf;
-    if (unk != 0xf) {
-        unk ^= 0xf;
-        while (unk != 0) {
-            u8 b = *inStream++;
-            u32 nbytes = b & 0xf;
+    // ctx._20 is a bitfield representing which indexMask fields are missing
+    // ex. if bit 0 of ctx._20 is set, then ctx.indexMasks[0] is skipped
+    if (u32 setMask = ctx._20 & 0xf; setMask != 0xf) {
+        setMask ^= 0xf; // invert mask to select present indices
+        while (setMask != 0) {
+            const u8 b = *inStream++;
+            const u32 nbytes = b & 0xf;
             u64 value = b >> 4;
             for (u32 i = 0; i < nbytes; ++i) {
                 value = value << 8 | *inStream++;
             }
             // index is 0, 1, 2, or 3
-            ctx.indexMasks[Clz(unk & -unk) ^ 0x1f] = value + 0x80000000;
-            unk = (unk & -unk) ^ unk;
+            // std::countr_zero(ExtractLowestSetBit(setMask))
+            // the inner part is a bit redundant I think
+            // the index value is at most 31 bits so +0x80000000 is a flag to indicate that the index is valid
+            ctx.indexMasks[Clz(ExtractLowestSetBit(setMask)) ^ 0x1f] = value + 0x80000000;
+            setMask = UnsetLowestSetBit(setMask);
             
         }
-        ctx._20 |= 0xf;
+        ctx._20 |= 0xf; // since we've filled the mask values, skip doing this next time by disabling all four
     }
 
-    u32 mask = ~(-1 << bitSize);
+    const u32 mask = (1 << indexBitSize) - 1;
+    const u32 stride = info.stride;
     const u32* inStream32 = reinterpret_cast<const u32*>(inStream);
-    u32 stride = info.elementSize << 2;
-    T* outPtr = info.output;
     const u32* src = reinterpret_cast<const u32*>(tbl);
-    if (info.count > 3) {
-        u64 v0 = ctx.indexMasks[0];
-        u64 v1 = ctx.indexMasks[1];
-        u64 v2 = ctx.indexMasks[2];
-        u64 v3 = ctx.indexMasks[3];
-        for (u32 i = info.count >> 2; i != 0; --i) {
-            u32 index0 = v0 & mask;
-            u32 value0 = src[index0];
-            outPtr[0] = static_cast<T>(tbl[0x1000 + index0]);
-            v0 = (v0 >> (bitSize & 0x3f)) * static_cast<u64>(value0 >> 0x10) + static_cast<u64>(value0 & 0xffff);
-
-            u32 index1 = v1 & mask;
-            u32 value1 = src[index1];
-            outPtr[info.elementSize] = static_cast<T>(tbl[0x1000 + index1]);
-            v1 = (v1 >> (bitSize & 0x3f)) * static_cast<u64>(value1 >> 0x10) + static_cast<u64>(value1 & 0xffff);
-
-            u32 index2 = v2 & mask;
-            u32 value2 = src[index2];
-            outPtr[info.elementSize * 2] = static_cast<T>(tbl[0x1000 + index2]);
-            v2 = (v2 >> (bitSize & 0x3f)) * static_cast<u64>(value2 >> 0x10) + static_cast<u64>(value2 & 0xffff);
-
-            u32 index3 = v3 & mask;
-            u32 value3 = src[index3];
-            outPtr[info.elementSize * 3] = static_cast<T>(tbl[0x1000 + index3]);
-            v3 = (v3 >> (bitSize & 0x3f)) * static_cast<u64>(value3 >> 0x10) + static_cast<u64>(value3 & 0xffff);
-
-            if (v0 >> 0x1f == 0)
-                v0 = *inStream32++ | (v0 << 0x20);
-            
-            if (v1 >> 0x1f == 0)
-                v1 = *inStream32++ | (v1 << 0x20);
-            
-            if (v2 >> 0x1f == 0)
-                v2 = *inStream32++ | (v2 << 0x20);
-            
-            if (v3 >> 0x1f == 0)
-                v3 = *inStream32++ | (v3 << 0x20);
-            
-            outPtr += stride;
+    for (u32 i = 0; i < info.count; ++i) {
+        u64* v = ctx.indexMasks + (i % 4);
+        const u32 index = *v & mask; // mask out the current index value
+        const u32 value = src[index];
+        info.output[i * stride] = static_cast<T>(tbl[0x1000 + index]);
+        u64 newIndex = (*v >> indexBitSize) * static_cast<u64>(value >> 0x10) + static_cast<u64>(value & 0xffff);
+        if (newIndex >> 0x1f == 0) { // flag not set so we read the next index from the input stream instead
+            newIndex = (newIndex << 0x20) | static_cast<u64>(*inStream32++);
         }
-        ctx.indexMasks[0] = v0;
-        ctx.indexMasks[1] = v1;
-        ctx.indexMasks[2] = v2;
-        ctx.indexMasks[3] = v3;
-    }
-    u64* v = ctx.indexMasks;
-    for (u32 i = info.count & 3; i != 0; --i) {
-        u32 index = *v & mask;
-        u32 value = src[index];
-        *outPtr = static_cast<T>(tbl[0x1000 + index]);
-        outPtr += info.elementSize;
-        u64 v0 = (*v >> (bitSize & 0x3f)) * static_cast<u64>(value >> 0x10) + static_cast<u64>(value & 0xffff);
-        if (v0 >> 0x1f == 0)
-            v0 = *inStream32++ | (v0 << 0x20);
-        *v = v0;
-        ++v;
+        *v = newIndex;
     }
     buffer.offset = static_cast<u32>(reinterpret_cast<uintptr_t>(inStream32) - reinterpret_cast<uintptr_t>(buffer.ptr));
 }
@@ -280,14 +245,14 @@ void DecodeRepeat(T* dst, u32 value, u32 count, u32 stride) {
 
 // this is used for decoding metadata used for later decoding stages (as opposed to raw mesh data)
 template <typename T>
-static void DecodeTable(T* dst, s32 stride, s32 count, DecodingContext* decodeCtx, BufferView& view, DecompContext& decompCtx) {
+static void DecodeTable(T* dst, u32 stride, u32 count, DecodingContext* decodeCtx, BufferView& view, DecompContext& decompCtx) {
     switch (decodeCtx->encoding) {
         case ByteStreamEncoding::_00: {
             DecodeInfo<T> info;
             info.totalSize = stride * count;
             info.output = dst;
             info.count = count;
-            info.elementSize = stride;
+            info.stride = stride;
             DecodeFunction0(decodeCtx->_10, info, view, decodeCtx->decodingTable, decodeCtx->maxIndexBitSize);
             break;
         }

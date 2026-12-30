@@ -65,7 +65,8 @@ u32 VertexBuffer::ProcessVertexBlockGroup(VertexDecodeGroup** outGroups, u32* gr
     u32 oldMask = groupMask;
     groupMask >>= 1;
     if ((oldMask & 1) == 0) {
-        currentGroup.vertexCount = vertexCount;
+        currentGroup.rawCount = vertexCount & 0xffff;
+        currentGroup.copyCount = vertexCount >> 0x10;
         currentGroup.backRefOffset = 0;
         *outGroups = &currentGroup;
         *groupCount = 1;

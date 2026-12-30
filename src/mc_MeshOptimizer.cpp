@@ -598,7 +598,8 @@ u32 Parse(VertexDecodeGroup* groups, s32 count, VertexDecodingStreamSet& inputSt
                 advanceIndex = (advanceIndex + 1) & -static_cast<u32>(backrefIndex == 0);
             }
 
-            groups->vertexCount = vertCount | (backrefs + format) << 0x10;
+            groups->rawCount = vertCount;
+            groups->copyCount = backrefs + format;
             groups->backRefOffset = backrefOffset;
             ++groups;
 
@@ -630,7 +631,8 @@ u32 Parse(VertexDecodeGroup* groups, s32 count, VertexDecodingStreamSet& inputSt
         }
     }
 
-    groups->vertexCount = vertCount | backrefCount << 0x10;
+    groups->rawCount = vertCount;
+    groups->copyCount = backrefCount;
     groups->backRefOffset = backrefOffset;
     inputStreams.vertexCountStream = vertexCountStream;
     inputStreams.backrefCountStream = backrefCountStream;

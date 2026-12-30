@@ -26,6 +26,22 @@ struct VertexStreamContext {
     u32 maxAttrBitSize;
     u32 vertexBufferFlags[15];
     u8 localAttrOffsets[15];
+
+    u32 GetStride() const {
+        return attrFlags[attrIndex] >> 0x18 & 0xff;
+    }
+
+    u32 GetBitOffset() const {
+        return attrFlags[attrIndex] >> 0x10 & 0xff;
+    }
+
+    u32 GetComponentSize() const {
+        return attrFlags[attrIndex] >> 0x8 & 0xff;
+    }
+
+    u32 GetComponentCount() const {
+        return attrFlags[attrIndex] & 7;
+    }
 };
 
 struct AttrStreamInfo {

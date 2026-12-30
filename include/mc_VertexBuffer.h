@@ -11,16 +11,9 @@ class StackAllocator;
 struct VertexStreamContext;
 
 struct VertexDecodeGroup {
-    u32 vertexCount;
+    u16 rawCount;
+    u16 copyCount;
     u32 backRefOffset;
-
-    u16 GetRawCount() const {
-        return vertexCount & 0xffff;
-    }
-
-    u16 GetCopyCount() const {
-        return vertexCount >> 0x10;
-    }
 };
 
 struct VertexBuffer {

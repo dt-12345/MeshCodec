@@ -52,6 +52,10 @@ public:
         return &mAllocator;
     }
 
+    const StackAllocator* GetAllocator() const {
+        return &mAllocator;
+    }
+
 private:
     StackAllocator mAllocator;
     CodecBase* mCodec           = nullptr;

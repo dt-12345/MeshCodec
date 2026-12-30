@@ -44,7 +44,7 @@ void MeshCodec::Initialize(const StreamContext* indexStream, const StreamContext
     // the dctx in totk is 0x271f8 but here it's 0x176e0
     // they allocate 0x276d0 per dctx for mc though, not sure if there's a reason for that but let's add the extra just in case
     void* wksp = allocator->Alloc(sizeof(ZSTD_DCtx) + 0x4d8, 8);
-    mDCtx = SetupDCtx(wksp, sizeof(ZSTD_DCtx) + 0x4d8);
+    InitializeZstdDCtx(&mDCtx, wksp, sizeof(ZSTD_DCtx) + 0x4d8);
 
     mVertexDecompressor.Initialize(a3, mDCtx, allocator);
     mIndexDecompressor.Initialize(a3, mDCtx, allocator);

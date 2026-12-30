@@ -4,6 +4,7 @@
 #include "mc_StackAllocator.h"
 #include "mc_Zstd.h"
 
+#include <cstring>
 #include <memory>
 
 namespace mc {

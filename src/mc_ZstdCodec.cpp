@@ -14,7 +14,7 @@ ZStdCodec* ZStdCodec::Create(StackAllocator* allocator) {
 
 void ZStdCodec::Initialize(const StreamContext* indexStream, const StreamContext* vertexStream, u32, StackAllocator* allocator) {
     void* wksp = allocator->Alloc(sizeof(ZSTD_DCtx) + 0x4d8, 8);
-    mDCtx = SetupDCtx(wksp, sizeof(ZSTD_DCtx) + 0x4d8);
+    InitializeZstdDCtx(&mDCtx, wksp, sizeof(ZSTD_DCtx) + 0x4d8);
 
     mStackAllocator = allocator;
     mRemainingIndexSize = indexStream->size;

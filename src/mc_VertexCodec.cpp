@@ -32,7 +32,7 @@ struct ValueContext {
         return value++;
     }
 
-    void Decode(u32 value_) {
+    void Update(u32 value_) {
         value += value_;
     }
 
@@ -49,7 +49,7 @@ struct ValueCountContext {
         return entryCountPerValue;
     }
 
-    void Decode(u32 value) {
+    void Update(u32 value) {
         entryCountPerValue += meshopt::unzigzag(value);
         entryCount -= entryCountPerValue;
     }
@@ -64,28 +64,33 @@ static Context DecodeTableValuesWithContext(u16* dst, u32 count, DecompContext& 
     u32 base = 0;
 
     u32 magnitude = PowerToMagnitude(initialPower);
-    while (count != 0) { // the control flow in this loop feels weird, there's probably a better way to do this?
-        --count;
+    while (count-- > 0) { // the control flow in this loop feels weird, there's probably a better way to do this?
         const u32 power = MagnitudeToPower(magnitude);
         const u32 delta = base + ReadEncodedDelta(decompCtx.bitStream0, magnitude);
-        ctx.Decode(delta);
+        ctx.Update(delta);
         *dst++ = static_cast<u16>(ctx.GetValue());
 
-        if (count == 0) break;
+        // no more values to decode, we're done
+        if (count == 0) {
+            break;
+        }
 
         base = 0;
         magnitude = ctx.CalcNextMagnitude(magnitude, delta, deltaWeight);
 
-        if (delta >> power) continue;
+        if (delta >= 1u << power) {
+            continue;
+        }
 
         u32 i = ReadEncoded(decompCtx.bitStream0, count);
         count -= i;
 
-        for (; i != 0; --i) {
+        for (; i > 0; --i) {
+            // read deltas from stream without using the base value
             const u32 nbits = MagnitudeToPower(magnitude);
             const u32 raw = decompCtx.bitStream0.ReadBackwards(nbits);
             const u32 delta = nbits == 0 ? 0 : raw;
-            ctx.Decode(delta);
+            ctx.Update(delta);
             *dst++ = static_cast<u16>(ctx.GetValue());
             magnitude = ctx.CalcNextMagnitude(magnitude, delta, deltaWeight);
         }

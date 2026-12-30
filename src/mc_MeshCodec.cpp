@@ -8,6 +8,10 @@
 
 namespace mc {
 
+MeshCodec* MeshCodec::Create(StackAllocator* allocator) {
+    return allocator->Create<MeshCodec>();
+}
+
 void MeshCodec::Initialize(const StreamContext* indexStream, const StreamContext* vertexStream, u32 a3, StackAllocator* allocator) {
     mStackAllocator = allocator;
     

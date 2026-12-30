@@ -1,4 +1,4 @@
-#include "mc_IndexOptimizer.h"
+#include "mc_IndexRemap.h"
 
 #include <algorithm>
 #include <cstring>

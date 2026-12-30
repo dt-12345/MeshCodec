@@ -1,7 +1,6 @@
 #pragma once
 
-#include "mc_Types.h"
-
+#include "mc_CompressionFormat.h"
 #include "mc_IndexDecompressor.h"
 #include "mc_IndexBuffer.h"
 #include "mc_StreamContext.h"
@@ -29,6 +28,8 @@ public:
 
     ~NullCodec() override = default;
 
+    static NullCodec* Create(StackAllocator* allocator);
+
     void Initialize(const StreamContext* indexStream, const StreamContext* vertexStream, u32, StackAllocator* allocator) override;
     void Decompress(DecompContext&) override;
     void Finalize() override;
@@ -46,6 +47,8 @@ public:
     ZStdCodec() = default;
 
     ~ZStdCodec() override = default;
+
+    static ZStdCodec* Create(StackAllocator* allocator);
     
     void Initialize(const StreamContext* indexStream, const StreamContext* vertexStream, u32, StackAllocator* allocator) override;
     void Decompress(DecompContext&) override;
@@ -65,6 +68,8 @@ public:
     MeshCodec() = default;
 
     ~MeshCodec() override = default;
+
+    static MeshCodec* Create(StackAllocator* allocator);
 
     void Initialize(const StreamContext* indexStream, const StreamContext* vertexStream, u32, StackAllocator* allocator) override;
     void Decompress(DecompContext&) override;
@@ -94,5 +99,7 @@ private:
     u32 mStage;
     u8 _324[0x420 - 0x324];
 };
+
+CodecBase* CreateCodec(CodecType type, StackAllocator* allocator);
 
 } // namespace mc

@@ -3,29 +3,9 @@
 #include "mc_Decompression.h"
 #include "mc_Float.h"
 #include "mc_MeshOptimizer.h"
+#include "mc_Unknown.h"
 
 namespace mc {
-
-namespace detail {
-
-// this should be at the end of the TU
-CodecBase* CreateCodec(CodecType type, StackAllocator* allocator) {
-    switch (type) {
-        case CodecType::MeshCodec:
-            return allocator->Create<MeshCodec>();
-        case CodecType::ZStandard:
-            return allocator->Create<ZStdCodec>();
-        case CodecType::Null:
-        default:
-            return allocator->Create<NullCodec>();
-    }
-}
-
-inline bool UnkValueIsValid(u32 value) {
-    return value < 0x400;
-}
-
-} // detail
 
 s32 CreateDecompressor(Decompressor** outPtr, const CompressionFlags& flags, const Decompressor::InitArg& initArg, const ResFrameSize* sizes, u64 type) {
     if (type != 6)
@@ -36,14 +16,14 @@ s32 CreateDecompressor(Decompressor** outPtr, const CompressionFlags& flags, con
         initArg.workMemorySize - sizeof(Decompressor),
         0x40
     );
-    CodecBase* codec = detail::CreateCodec(flags.codec, decompressor->GetAllocator());
+    CodecBase* codec = CreateCodec(flags.codec, decompressor->GetAllocator());
     codec->Initialize(initArg.indexStream, initArg.vertexStream, flags._04, decompressor->GetAllocator());
     decompressor->SetCodec(codec);
 
     u32 streamOffset = sizes->streamOffset.get();
     u32 endOffset = sizes->endOffset.get();
     
-    decompressor->SetFPUState(detail::InitFPUState());
+    decompressor->SetFPUState(InitFPUState());
     decompressor->SetStreamSizes(streamOffset, endOffset);
 
     *outPtr = decompressor;
@@ -76,7 +56,7 @@ s32 CreateDecompressor(Decompressor** outPtr, const Decompressor::InitArg& arg, 
         static_cast<u32>(res->flags >> 2),
     };
     if (flags.codec != CodecType::Invalid) {
-        if (!detail::UnkValueIsValid(flags._04))
+        if (!UnkValueIsValid(flags._04))
             return static_cast<s32>(Error8);
         return CreateDecompressor(outPtr, flags, arg, &res->sizeInfo, 6);
     } else {
@@ -107,7 +87,7 @@ s32 Decompressor::DecompressFrame(const u8* data, size_t size) {
     if (mFrameEndOffset + mStreamOffset != 0)
         return mFrameEndOffset + mStreamOffset;
     
-    detail::SetFPUState(mPreviousFPUState);
+    SetFPUState(mPreviousFPUState);
 
     return 0;
 }

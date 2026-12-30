@@ -7,6 +7,10 @@
 
 namespace mc {
 
+NullCodec* NullCodec::Create(StackAllocator* allocator) {
+    return allocator->Create<NullCodec>();
+}
+
 void NullCodec::Initialize(const StreamContext* indexStream, const StreamContext* vertexStream, u32, StackAllocator* allocator [[maybe_unused]]) {
     mRemainingIndexSize = indexStream->size;
     mRemainingVertexSize = vertexStream->size;

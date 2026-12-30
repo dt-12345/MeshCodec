@@ -6,7 +6,7 @@
 #include <xmmintrin.h>
 #endif
 
-namespace mc::detail {
+namespace mc {
 
 u32 InitFPUState() {
 #if defined(__x86_64__) || defined(_M_X64)

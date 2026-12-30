@@ -8,6 +8,10 @@
 
 namespace mc {
 
+ZStdCodec* ZStdCodec::Create(StackAllocator* allocator) {
+    return allocator->Create<ZStdCodec>();
+}
+
 void ZStdCodec::Initialize(const StreamContext* indexStream, const StreamContext* vertexStream, u32, StackAllocator* allocator) {
     void* wksp = allocator->Alloc(sizeof(ZSTD_DCtx) + 0x4d8, 8);
     mDCtx = SetupDCtx(wksp, sizeof(ZSTD_DCtx) + 0x4d8);

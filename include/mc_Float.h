@@ -5,7 +5,7 @@
 #include <cmath>
 #include <limits>
 
-namespace mc::detail {
+namespace mc {
 
 u32 InitFPUState();
 
@@ -157,4 +157,4 @@ struct Vec2 {
     float x, y;
 };
 
-} // namespace mc::detail
+} // namespace mc

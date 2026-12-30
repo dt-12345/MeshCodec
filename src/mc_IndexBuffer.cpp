@@ -1,5 +1,5 @@
 #include "mc_DecompContext.h"
-#include "mc_IndexOptimizer.h"
+#include "mc_IndexRemap.h"
 #include "mc_MeshOptimizer.h"
 
 #include <cstring>

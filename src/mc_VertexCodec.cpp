@@ -101,53 +101,48 @@ u64 GenDecodingTableValues_(u16* dst, u32 count, DecompContext& ctx, u32 initial
     return bits;
 }
 
-void GenDecodingTable0(void* dst, s32 count0, s32 maxIndexBitSize, DecompContext& ctx) {
-    u16* values = reinterpret_cast<u16*>(dst) + (0x1800 - count0);
-    u16* shifts = reinterpret_cast<u16*>(dst) + (0x1000 - count0);
+void GenDecodingTable0(DecodingTable* tbl, s32 valueCount, s32 maxIndexBitSize, DecompContext& ctx) {
+    u16* values = reinterpret_cast<u16*>(tbl->values + TABLE_SIZE) - valueCount;
+    u16* valueCounts = reinterpret_cast<u16*>(tbl->entries + TABLE_SIZE) - valueCount;
 
-    if (count0 < 0xb) {
+    if (valueCount < 0xb) {
         u32 magnitude = 0;
         u32 accumulator = 0;
-        for (s32 i = 0; i < count0; ++i) {
+        for (s32 i = 0; i < valueCount; ++i) {
             const auto delta = ReadEncodedDelta(ctx.bitStream0, magnitude);
             accumulator += delta;
             values[i] = static_cast<u16>(accumulator++);
             magnitude = UpdateMagnitude(magnitude, delta, 4);
         }
     } else {
-        GenDecodingTableValues_(values, count0, ctx, 0, 3, 0);
+        GenDecodingTableValues_(values, valueCount, ctx, 0, 3, 0);
     }
-    const u32 deltaWeight = count0 < 0xb ? 0xf : 0xe;
-    s32 max = 1 << maxIndexBitSize;
-    const s32 someCount = count0 != 0 ? max / count0 : 0;
-    if (maxIndexBitSize < 4)
-        maxIndexBitSize = 3;
-    GenDecodingTableShifts_(shifts, count0 - 1, ctx, maxIndexBitSize - 2, deltaWeight, someCount | (static_cast<u64>(max) << 0x20));
+    const u32 deltaWeight = valueCount < 0xb ? 0xf : 0xe;
+    s32 entryCount = 1 << maxIndexBitSize;
+    const s32 avgEntriesPerValue = valueCount != 0 ? entryCount / valueCount : 0;
+    GenDecodingTableShifts_(valueCounts, valueCount - 1, ctx, std::max(maxIndexBitSize, 3) - 2, deltaWeight, avgEntriesPerValue | (static_cast<u64>(entryCount) << 0x20));
 
-    u16* out0 = reinterpret_cast<u16*>(dst);
-    u16* out1 = reinterpret_cast<u16*>(dst) + 0x1000;
-    for (s32 i = 1; i < count0; ++i) {
-        u16 shift = *shifts++;
-        u16 value = *values++;
+    DecodingTable::Entry* entry = tbl->entries;
+    u16* outValues = tbl->values;
+    for (s32 i = 1; i < valueCount; ++i) {
+        const u16 count = *valueCounts++;
+        const u16 value = *values++;
         u32 index = 0;
-        for (u32 j = 0; j < shift; ++j) {
-            out0[0] = index++;
-            out0[1] = shift;
-            out1[0] = value;
-            out0 += 2;
-            out1 += 1;
+        for (u32 j = 0; j < count; ++j) {
+            entry->index = index++;
+            entry->count = count;
+            *outValues++ = value;
+            ++entry;
         }
-        max -= shift;
+        entryCount -= count;
     }
 
-    u16 index = 0;
-    u16 value = *values;
-    for (s32 i = 0; i < max; ++i) {
-        out0[0] = index++;
-        out0[1] = max;
-        out1[0] = value;
-        out0 += 2;
-        out1 += 1;
+    const u16 value = *values;
+    for (s32 i = 0; i < entryCount; ++i) {
+        entry->index = i;
+        entry->count = entryCount;
+        *outValues++ = value;
+        ++entry;
     }
 }
 
@@ -172,11 +167,9 @@ void GenDecodingTable0(void* dst, s32 count0, s32 maxIndexBitSize, DecompContext
 
     N <= 10 (any more and we spill into the work area)
 */
-void GenFrequencyTable(FrequencyTableEntry* tbl, DecompContext& ctx, u32 valueCount, u32 maxIndexBitSize) {
-    constexpr u32 END_INDEX = 0x800;
-
-    const u32 valueCountScratchStartIndex = END_INDEX - maxIndexBitSize;
-    const u32 valueScratchStartIndex = END_INDEX - valueCount;
+void GenFrequencyTable(FrequencyTable* tbl, DecompContext& ctx, u32 valueCount, u32 maxIndexBitSize) {
+    const u32 valueCountScratchStartIndex = TABLE_SIZE - maxIndexBitSize;
+    const u32 valueScratchStartIndex = TABLE_SIZE - valueCount;
 
     {
         // Extract value counts into scratch region
@@ -187,10 +180,10 @@ void GenFrequencyTable(FrequencyTableEntry* tbl, DecompContext& ctx, u32 valueCo
             const u32 nbits = std::bit_width(mask);
             const auto valueCountAtDepth = ctx.bitStream0.ReadBackwards(nbits);
             // borrow the bitWidth field to use for the value count
-            tbl[valueCountScratchIndex++].bitWidth = static_cast<u16>(valueCountAtDepth);
+            tbl->entries[valueCountScratchIndex++].bitWidth = static_cast<u16>(valueCountAtDepth);
             remainingValues -= valueCountAtDepth;
         }
-        tbl[valueCountScratchIndex].bitWidth = remainingValues;
+        tbl->entries[valueCountScratchIndex].bitWidth = remainingValues;
     }
 
     {
@@ -203,14 +196,14 @@ void GenFrequencyTable(FrequencyTableEntry* tbl, DecompContext& ctx, u32 valueCo
         for (u32 i = 0; i < valueCount; ++i) {
             if (valueCountAtDepth == 0) {
                 while (valueCountAtDepth == 0) {
-                    valueCountAtDepth = tbl[valueCountScratchIndex++].bitWidth;
+                    valueCountAtDepth = tbl->entries[valueCountScratchIndex++].bitWidth;
                 }
                 currentValue = 0;
             }
             
             const auto delta = ReadEncodedDelta(ctx.bitStream0, baseMagnitude);
             currentValue += delta;
-            tbl[valueScratchIndex++].value = static_cast<u16>(currentValue++);
+            tbl->entries[valueScratchIndex++].value = static_cast<u16>(currentValue++);
 
             --valueCountAtDepth;
             baseMagnitude = UpdateMagnitude(baseMagnitude, delta, 4);
@@ -224,18 +217,18 @@ void GenFrequencyTable(FrequencyTableEntry* tbl, DecompContext& ctx, u32 valueCo
         u32 index = 0;
         for (u32 i = 1; i < maxIndexBitSize; ++i) {
             const u32 repCount = 1u << (maxIndexBitSize - i);
-            const u32 valueCountAtDepth = tbl[valueCountScratchIndex++].bitWidth;
+            const u32 valueCountAtDepth = tbl->entries[valueCountScratchIndex++].bitWidth;
             for (u32 j = 0; j < valueCountAtDepth; ++j, ++valueScratchIndex) {
                 for (u32 k = 0; k < repCount; ++k, ++index) {
-                    tbl[index].value = tbl[valueScratchIndex].value;
-                    tbl[index].bitWidth = i;
+                    tbl->entries[index].value = tbl->entries[valueScratchIndex].value;
+                    tbl->entries[index].bitWidth = i;
                 }
             }
         }
-        const u32 remaining = tbl[valueCountScratchIndex].bitWidth;
+        const u32 remaining = tbl->entries[valueCountScratchIndex].bitWidth;
         for (u32 i = 0; i < remaining; ++i, ++index) {
-            tbl[index].value = tbl[valueScratchIndex++].value;
-            tbl[index].bitWidth = maxIndexBitSize;
+            tbl->entries[index].value = tbl->entries[valueScratchIndex++].value;
+            tbl->entries[index].bitWidth = maxIndexBitSize;
         }
     }
 }
@@ -288,9 +281,9 @@ void GenDecodingTable(DecodingContext* decodeCtx, DecompContext& decompCtx) {
     decodeCtx->maxIndexBitSize = decompCtx.bitStream0.ReadBackwards(4);
 
     if (decodeCtx->encoding == ByteStreamEncoding::_00) {
-        GenDecodingTable0(decodeCtx->decodingTable, valueCount, decodeCtx->maxIndexBitSize, decompCtx);
+        GenDecodingTable0(&decodeCtx->decodingTable, valueCount, decodeCtx->maxIndexBitSize, decompCtx);
     } else {
-        GenFrequencyTable(reinterpret_cast<FrequencyTableEntry*>(decodeCtx->decodingTable), decompCtx, valueCount, decodeCtx->maxIndexBitSize);
+        GenFrequencyTable(&decodeCtx->frequencyTable, decompCtx, valueCount, decodeCtx->maxIndexBitSize);
     }
 }
 

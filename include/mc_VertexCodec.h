@@ -103,12 +103,38 @@ struct Encoding1Struct {
     u64 _68;
 };
 
+inline constexpr size_t TABLE_SIZE = 0x800;
+
+struct DecodingTable {
+    struct Entry {
+        u16 index; // index of this entry among entries with the same value
+        u16 count; // how many entries share the same value
+    };
+    static_assert(sizeof(Entry) == 4);
+
+    Entry entries[TABLE_SIZE];
+    u16 values[TABLE_SIZE];
+};
+
+struct FrequencyTable {
+    struct Entry {
+        u16 value;
+        u16 bitWidth;
+    };
+    static_assert(sizeof(Entry) == 4);
+
+    Entry entries[TABLE_SIZE];
+};
+
 struct alignas(0x40) DecodingContext {
     ByteStreamEncoding encoding;
     u32 maxIndexBitSize;
     u32 repeatEncodingValue;
     Encoding1Struct _10;
-    u16 decodingTable[0x1800];
+    union {
+        DecodingTable decodingTable; // TODO: better name
+        FrequencyTable frequencyTable;
+    };
 };
 static_assert(sizeof(DecodingContext) == 0x3080);
 
@@ -137,7 +163,7 @@ inline constexpr u32 UnsetLowestSetBit(u32 value) {
 }
 
 template <typename T>
-static void DecodeFunction0(Encoding1Struct& ctx, DecodeInfo<T>& info, BufferView& buffer, const u16* tbl, u32 indexBitSize) {
+static void DecodeFunction0(Encoding1Struct& ctx, DecodeInfo<T>& info, BufferView& buffer, const DecodingTable* tbl, u32 indexBitSize) {
     const u8* inStream = buffer.ptr + buffer.offset;
     // ctx._20 is a bitfield representing which indexMask fields are missing
     // ex. if bit 0 of ctx._20 is set, then ctx.indexMasks[0] is skipped
@@ -164,13 +190,11 @@ static void DecodeFunction0(Encoding1Struct& ctx, DecodeInfo<T>& info, BufferVie
     const u32 mask = (1 << indexBitSize) - 1;
     const u32 stride = info.stride;
     const u32* inStream32 = reinterpret_cast<const u32*>(inStream);
-    const u32* src = reinterpret_cast<const u32*>(tbl);
     for (u32 i = 0; i < info.count; ++i) {
         u64* v = ctx.indexMasks + (i % 4);
         const u32 index = *v & mask; // mask out the current index value
-        const u32 value = src[index];
-        info.output[i * stride] = static_cast<T>(tbl[0x1000 + index]);
-        u64 newIndex = (*v >> indexBitSize) * static_cast<u64>(value >> 0x10) + static_cast<u64>(value & 0xffff);
+        info.output[i * stride] = static_cast<T>(tbl->values[index]);
+        u64 newIndex = (*v >> indexBitSize) * static_cast<u64>(tbl->entries[index].count) + static_cast<u64>(tbl->entries[index].index);
         if (newIndex >> 0x1f == 0) { // flag not set so we read the next index from the input stream instead
             newIndex = (newIndex << 0x20) | static_cast<u64>(*inStream32++);
         }
@@ -179,12 +203,6 @@ static void DecodeFunction0(Encoding1Struct& ctx, DecodeInfo<T>& info, BufferVie
     buffer.offset = static_cast<u32>(reinterpret_cast<uintptr_t>(inStream32) - reinterpret_cast<uintptr_t>(buffer.ptr));
 }
 
-struct FrequencyTableEntry {
-    u16 value;
-    u16 bitWidth;
-};
-static_assert(sizeof(FrequencyTableEntry) == 4);
-
 /*
     decode groups of three separated by stride elements
         x       y       z       x       y       z
@@ -192,7 +210,7 @@ static_assert(sizeof(FrequencyTableEntry) == 4);
     spaced by stride elements       next group
 */
 template <typename T>
-void DecodeTriplet(T* dst, u32 stride, u32 count, DecompContext& ctx, const FrequencyTableEntry* tbl, u32 maxIndexBitSize) {
+void DecodeTriplet(T* dst, u32 stride, u32 count, DecompContext& ctx, const FrequencyTable* tbl, u32 maxIndexBitSize) {
     const u32 shift = 64 - maxIndexBitSize; // shift required to get highest maxIndexBitSize bits
 
     const auto read = [&ctx, shift](u32 i) -> u64 {
@@ -218,7 +236,7 @@ void DecodeTriplet(T* dst, u32 stride, u32 count, DecompContext& ctx, const Freq
     for (u32 i = 0; i < count; ++i) {
         const u64 value = read(i);
         const u32 index = static_cast<u32>(value >> shift);
-        const auto entry = tbl[index];
+        const auto entry = tbl->entries[index];
         dst[i * stride] = static_cast<T>(entry.value);
         advance(i, value, entry.bitWidth);
     }
@@ -253,11 +271,11 @@ static void DecodeTable(T* dst, u32 stride, u32 count, DecodingContext* decodeCt
             info.output = dst;
             info.count = count;
             info.stride = stride;
-            DecodeFunction0(decodeCtx->_10, info, view, decodeCtx->decodingTable, decodeCtx->maxIndexBitSize);
+            DecodeFunction0(decodeCtx->_10, info, view, &decodeCtx->decodingTable, decodeCtx->maxIndexBitSize);
             break;
         }
         case ByteStreamEncoding::_01:
-            DecodeTriplet(dst, stride, count, decompCtx, reinterpret_cast<const FrequencyTableEntry*>(decodeCtx->decodingTable), decodeCtx->maxIndexBitSize);
+            DecodeTriplet(dst, stride, count, decompCtx, &decodeCtx->frequencyTable, decodeCtx->maxIndexBitSize);
             break;
         case ByteStreamEncoding::_02:
             DecodeRepeat(dst, decodeCtx->repeatEncodingValue, count, stride);

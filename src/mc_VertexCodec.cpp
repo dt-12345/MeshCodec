@@ -99,12 +99,9 @@ static constexpr u32 UnsetLowestSetBit(u32 value) {
 struct ValueContext {
     u32 value;
 
-    u32 GetValue() {
-        return value++;
-    }
-
-    void Update(u32 value_) {
+    u32 Update(u32 value_) {
         value += value_;
+        return value++;
     }
 
     u32 CalcNextMagnitude(u32 magnitude, u32 value, u32 weight) {
@@ -116,13 +113,10 @@ struct ValueCountContext {
     u32 entryCountPerValue;
     u32 entryCount;
 
-    u32 GetValue() {
-        return entryCountPerValue;
-    }
-
-    void Update(u32 value) {
+    u32 Update(u32 value) {
         entryCountPerValue += meshopt::unzigzag(value);
         entryCount -= entryCountPerValue;
+        return entryCountPerValue;
     }
 
     u32 CalcNextMagnitude(u32 magnitude, u32 value, u32 weight) {
@@ -138,8 +132,7 @@ static Context DecodeTableValuesWithContext(u16* dst, u32 count, DecompContext& 
     while (count-- > 0) { // the control flow in this loop feels weird, there's probably a better way to do this?
         const u32 power = MagnitudeToPower(magnitude);
         const u32 delta = base + ReadEncodedDelta(decompCtx.bitStream0, magnitude);
-        ctx.Update(delta);
-        *dst++ = static_cast<u16>(ctx.GetValue());
+        *dst++ = static_cast<u16>(ctx.Update(delta));
 
         // no more values to decode, we're done
         if (count == 0) {
@@ -161,8 +154,7 @@ static Context DecodeTableValuesWithContext(u16* dst, u32 count, DecompContext& 
             const u32 nbits = MagnitudeToPower(magnitude);
             const u32 raw = decompCtx.bitStream0.ReadBackwards(nbits);
             const u32 delta = nbits == 0 ? 0 : raw;
-            ctx.Update(delta);
-            *dst++ = static_cast<u16>(ctx.GetValue());
+            *dst++ = static_cast<u16>(ctx.Update(delta));
             magnitude = ctx.CalcNextMagnitude(magnitude, delta, deltaWeight);
         }
 

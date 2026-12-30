@@ -3,7 +3,7 @@
 #include "mc_Types.h"
 #include "mc_DecompContext.h"
 
-#include <type_traits> // std::is_same_v
+#include <bit>
 
 // unlike the index codec, the stuff here seems to not be based on meshoptimizer with the exception of the unzigzag utility function
 // they generate a "decoding table" with pairs of values + index sizes in bits
@@ -12,6 +12,68 @@
 // the final output is then derived using this encoding info and a new decoding stream
 
 namespace mc {
+
+inline constexpr u32 MagnitudeToPower(u32 magnitude) {
+    return magnitude / 0x400;
+}
+
+inline constexpr u32 PowerToMagnitude(u32 power) {
+    return power * 0x400;
+}
+
+inline u32 CalcEncodingBits(u64 raw, u32 power) {
+    return power + Clz(raw) * 2 + 1;
+}
+
+inline constexpr u32 UnpackEncoded(u64 raw, u32 nbits, u32 power) {
+    return static_cast<u32>(raw >> (0x40 - nbits)) - (1 << power);
+}
+
+inline u32 ReadEncodedDelta(BitStreamReader& stream, u32 magnitude) {
+    /*
+        magnitude tells at which power of 2 to start at
+        magnitude is multiplied by 0x400 for extra precision
+            0x000-0x3ff     0x400-0x7ff     0x800-0xbff
+        1   0b010           N/A             N/A
+        2   0b011           0b0100          N/A
+        3   0b00100         0b0101          N/A
+        4   0b00101         0b0110          0b01000
+        5   0b00110         0b0111          0b01001
+        6   0b00111         0b001000        0b01010
+        7   0b0001000       0b001001        0b01011
+        8   0b0001001       0b001010        0b01100
+            ...             ...             ...
+    */
+    const u32 power = MagnitudeToPower(magnitude);
+    const u64 raw = stream.ReadBackwards();
+    const u32 nbits = CalcEncodingBits(raw, power);
+    stream.AdvanceStreamValue(raw, nbits);
+    return UnpackEncoded(raw, nbits, power);
+}
+
+inline u32 ReadEncoded(BitStreamReader& stream, u32 count) {
+    const u64 raw = stream.ReadBackwards();
+    const u32 numZeros = Clz(raw);
+    const u32 maxZeroBits = std::bit_width(count);
+    if (numZeros >= maxZeroBits) {
+        stream.AdvanceStreamValue(raw, maxZeroBits);
+        return count;
+    } else {
+        const u32 nbits = CalcEncodingBits(raw, 0);
+        stream.AdvanceStreamValue(raw, nbits);
+        return UnpackEncoded(raw, nbits, 0);
+    }
+}
+
+inline constexpr u32 CalcMagnitudeValue(u32 delta) {
+    return PowerToMagnitude(std::bit_width(delta));
+}
+
+inline constexpr u32 UpdateMagnitude(u32 magnitude, u32 delta, u32 deltaWeight) {
+    // deltaWeight should be between 0 and 16
+    // ex. deltaWeight = 4 => 0.75 * magnitude + 0.25 * ceil(log2(delta + 1)) * 256
+    return magnitude * (0x10 - deltaWeight) / 0x10 +  CalcMagnitudeValue(delta) * deltaWeight / 0x10;
+}
 
 const inline u32 cVertexGroupEncodingTable[26][2] = {
     // each entry is { bitCount, baseCount }
@@ -68,8 +130,6 @@ void GenDecodingTable(DecodingContext* decodeCtx, DecompContext& decompCtx);
 
 template <typename T>
 static void DecodeFunction0(Encoding1Struct& ctx, DecodeInfo<T>& info, BufferView& buffer, const u16* tbl, u32 bitSize) {
-    if constexpr (!std::is_same_v<T, u8> && !std::is_same_v<T, u16>)
-        static_assert(false, "Only supports u8 and u16");
     const u8* inStream = buffer.ptr + buffer.offset;
     u32 unk = ctx._20 & 0xf;
     if (unk != 0xf) {
@@ -78,19 +138,8 @@ static void DecodeFunction0(Encoding1Struct& ctx, DecodeInfo<T>& info, BufferVie
             u8 b = *inStream++;
             u32 nbytes = b & 0xf;
             u64 value = b >> 4;
-            if (nbytes) {
-                if (nbytes > 3) {
-                    for (s32 i = (b & 3) - nbytes; i != 0; i += 4) {
-                        value = (value << 0x10) | (inStream[0] << 8) | inStream[1];
-                        value = (value << 0x10) | (inStream[2] << 8) | inStream[3];
-                        inStream += 4;
-                    }
-                }
-                if (b & 3) {
-                    for (u32 i = (b & 3); i != 0; --i) {
-                        value = (value << 8) | *inStream++;
-                    }
-                }
+            for (u32 i = 0; i < nbytes; ++i) {
+                value = value << 8 | *inStream++;
             }
             // index is 0, 1, 2, or 3
             ctx.indexMasks[Clz(unk & -unk) ^ 0x1f] = value + 0x80000000;
@@ -100,7 +149,7 @@ static void DecodeFunction0(Encoding1Struct& ctx, DecodeInfo<T>& info, BufferVie
         ctx._20 |= 0xf;
     }
 
-    u32 mask = ~(-1 << (bitSize & 0x1f));
+    u32 mask = ~(-1 << bitSize);
     const u32* inStream32 = reinterpret_cast<const u32*>(inStream);
     u32 stride = info.elementSize << 2;
     T* outPtr = info.output;
@@ -232,8 +281,6 @@ void DecodeRepeat(T* dst, u32 value, u32 count, u32 stride) {
 // this is used for decoding metadata used for later decoding stages (as opposed to raw mesh data)
 template <typename T>
 static void DecodeTable(T* dst, s32 stride, s32 count, DecodingContext* decodeCtx, BufferView& view, DecompContext& decompCtx) {
-    if constexpr (!std::is_same_v<T, u8> && !std::is_same_v<T, u16>)
-        static_assert(false, "Only supports u8 and u16");
     switch (decodeCtx->encoding) {
         case ByteStreamEncoding::_00: {
             DecodeInfo<T> info;
@@ -256,50 +303,39 @@ static void DecodeTable(T* dst, s32 stride, s32 count, DecodingContext* decodeCt
 }
 
 template <typename T>
-static void DecodeByteStream(T* dst, s32 totalSize, s32 tblCount, u32 elementSize, DecodingContext* decodeCtx, DecompContext& decompCtx) {
-    if constexpr (!std::is_same_v<T, u8> && !std::is_same_v<T, u16>)
-        static_assert(false, "Only supports u8 and u16");
-    
+static void DecodeByteStream(T* dst, u32 totalSize, u32 componentCount, u32 groupSizeFactorLog2, DecodingContext* decodeCtx, DecompContext& decompCtx) {
     BufferView view;
     view._08 = 0;
     view.offset = 0;
     view.ptr = decompCtx.currentPos;
     
-    if (tblCount < 1) {
-        decompCtx.currentPos = view.ptr;
-    } else {
-        u32 bytesPerTable;
-        if constexpr (std::is_same_v<T, u8>)
-            bytesPerTable = tblCount != 0 ? totalSize / tblCount : 0;
-        else
-            bytesPerTable = tblCount != 0 ? (totalSize >> 1 & 0x7fffffff) / tblCount : 0;
-        u32 alignAdd = ~(-1 << (elementSize & 0x1f)); // 2 ^ elementSize - 1, for alignment
-        s32 index = 0;
-        u32 size = 0;
-        while (index < tblCount) {
-            GenDecodingTable(decodeCtx, decompCtx);
-            u32 bitOffset = decompCtx.bitStream0.GetBitOffset();
-            u64 remainder = decompCtx.bitStream0.GetRemainder();
-            u64 value = decompCtx.bitStream0.ReadBackwards() | remainder;
-            s32 nbits = Clz(value) << 1 | 1;
-            decompCtx.bitStream0.SetBitOffset((bitOffset | 0x38) - nbits);
-            decompCtx.bitStream0.SetRemainder(value << nbits);
-            s32 remaining = value >> (0x40 - nbits);
-            // loop through sub tables
-            do {
-                s32 tblSize = remaining << (elementSize & 0x1f);
-                s32 remainingSubTblSize = (bytesPerTable - size + alignAdd) >> (elementSize & 0x1f);
-                u32 offset = index + size * tblCount;
-                u32 elementCount = remainingSubTblSize > remaining ? tblSize : (bytesPerTable - size);
-                if (remaining >= remainingSubTblSize)
-                    ++index;
-                size = remainingSubTblSize > remaining ? (size + tblSize) : 0;
-                remaining -= ((elementCount + alignAdd) >> (elementSize & 0x1f));
-                DecodeTable<T>(dst + offset, tblCount, elementCount, decodeCtx, view, decompCtx);
-            } while (remaining > 0);
+    // decode into an array of elements (each with componentCount components, each component is sizeof(T))
+    // these elements are decoded in groups
+    // each decoding table can be used to decode a number of groups
+
+    // total number of elements in the stream
+    const u32 totalElementCount = componentCount != 0 ? totalSize / sizeof(T) / componentCount : 0;
+    const u32 alignAdd = (1 << groupSizeFactorLog2) - 1; // 2 ^ groupSizeFactorLog2 - 1, for alignment
+    u32 componentIndex = 0;
+    u32 currElementIndex = 0;
+    while (componentIndex < componentCount) {
+        GenDecodingTable(decodeCtx, decompCtx);
+        s32 groupSize = static_cast<s32>(ReadEncodedDelta(decompCtx.bitStream0, 0)) + 1;
+        while (groupSize > 0) {
+            // groupSize * 2^groupSizeFactorLog2
+            const u32 numElementsInGroup = groupSize << groupSizeFactorLog2;
+            s32 remaining = (totalElementCount - currElementIndex + alignAdd) >> groupSizeFactorLog2;
+            const u32 offset = componentIndex + currElementIndex * componentCount;
+            const u32 count = remaining > groupSize ? numElementsInGroup : (totalElementCount - currElementIndex);
+            if (groupSize >= remaining) {
+                ++componentIndex; // the current group reaches the end of the stream so we should move onto the next component
+            }
+            currElementIndex = remaining > groupSize ? (currElementIndex + numElementsInGroup) : 0;
+            groupSize -= ((count + alignAdd) >> groupSizeFactorLog2);
+            DecodeTable<T>(dst + offset, componentCount, count, decodeCtx, view, decompCtx);
         }
-        decompCtx.currentPos = view.ptr + view.offset;
     }
+    decompCtx.currentPos = view.ptr + view.offset;
 }
 
 } // namespace mc

@@ -25,68 +25,6 @@ inline T unzigzag(T v) {
 
 namespace mc {
 
-static constexpr u32 MagnitudeToPower(u32 magnitude) {
-    return magnitude / 0x400;
-}
-
-static constexpr u32 PowerToMagnitude(u32 power) {
-    return power * 0x400;
-}
-
-static u32 CalcEncodingBits(u64 raw, u32 power) {
-    return power + Clz(raw) * 2 + 1;
-}
-
-static u32 UnpackEncoded(u64 raw, u32 nbits, u32 power) {
-    return static_cast<u32>(raw >> (0x40 - nbits)) - (1 << power);
-}
-
-static u32 ReadEncodedDelta(BitStreamReader& stream, u32 magnitude) {
-    /*
-        magnitude tells at which power of 2 to start at
-        magnitude is multiplied by 0x400 for extra precision
-            0x000-0x3ff     0x400-0x7ff     0x800-0xbff
-        1   0b010           N/A             N/A
-        2   0b011           0b0100          N/A
-        3   0b00100         0b0101          N/A
-        4   0b00101         0b0110          0b01000
-        5   0b00110         0b0111          0b01001
-        6   0b00111         0b001000        0b01010
-        7   0b0001000       0b001001        0b01011
-        8   0b0001001       0b001010        0b01100
-            ...             ...             ...
-    */
-    const u32 power = MagnitudeToPower(magnitude);
-    const u64 raw = stream.ReadBackwards();
-    const u32 nbits = CalcEncodingBits(raw, power);
-    stream.AdvanceStreamValue(raw, nbits);
-    return UnpackEncoded(raw, nbits, power);
-}
-
-static u32 ReadEncoded(BitStreamReader& stream, u32 count) {
-    const u64 raw = stream.ReadBackwards();
-    const u32 numZeros = Clz(raw);
-    const u32 maxZeroBits = std::bit_width(count);
-    if (numZeros >= maxZeroBits) {
-        stream.AdvanceStreamValue(raw, maxZeroBits);
-        return count;
-    } else {
-        const u32 nbits = CalcEncodingBits(raw, 0);
-        stream.AdvanceStreamValue(raw, nbits);
-        return UnpackEncoded(raw, nbits, 0);
-    }
-}
-
-static u32 CalcMagnitudeValue(u32 delta) {
-    return PowerToMagnitude(std::bit_width(delta));
-}
-
-static u32 UpdateMagnitude(u32 magnitude, u32 delta, u32 deltaWeight) {
-    // deltaWeight should be between 0 and 16
-    // ex. deltaWeight = 4 => 0.75 * magnitude + 0.25 * ceil(log2(delta + 1)) * 256
-    return magnitude * (0x10 - deltaWeight) / 0x10 +  CalcMagnitudeValue(delta) * deltaWeight / 0x10;
-}
-
 u64 GenDecodingTableShifts_(u16* dst, u32 count, DecompContext& ctx, u32 initialPower, u32 deltaWeight, u64 bitInfo) {
     u32 base = 0;
 

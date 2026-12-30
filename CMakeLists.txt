@@ -44,17 +44,19 @@ set(
     MESH_CODEC_SOURCES
         src/mc_AttributeCodec.cpp
         src/mc_AttributeStreamInfo.cpp
-        src/mc_Codec.cpp
         src/mc_Decompression.cpp
         src/mc_Float.cpp
         src/mc_IndexCodec.cpp
         src/mc_IndexDecompressor.cpp
         src/mc_IndexStreamContext.cpp
+        src/mc_MeshCodec.cpp
+        src/mc_NullCodec.cpp
         src/mc_StackAllocator.cpp
         src/mc_VertexCodec.cpp
         src/mc_VertexDecompContext.cpp
         src/mc_VertexDecompressor.cpp
         src/mc_Zstd.cpp
+        src/mc_ZstdCodec.cpp
 
         src/mc_Utility.cpp
 )

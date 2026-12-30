@@ -1,6 +1,6 @@
 #include "mc_DecompContext.h"
+#include "mc_Entropy.h"
 #include "mc_MeshOptimizer.h"
-#include "mc_VertexDecompressor.h"
 #include "mc_VertexRemap.h"
 
 #include <cstring>

@@ -29,6 +29,7 @@ set(
         include/mc_CompressionFormat.h
         include/mc_DecompContext.h
         include/mc_Decompression.h
+        include/mc_Entropy.h
         include/mc_Float.h
         include/mc_IndexBuffer.h
         include/mc_IndexDecompressor.h
@@ -37,7 +38,6 @@ set(
         include/mc_StackAllocator.h
         include/mc_StreamContext.h
         include/mc_VertexDecompContext.h
-        include/mc_VertexDecompressor.h
         include/mc_VertexRemap.h
 
         include/mc_MeshCodec.h
@@ -59,8 +59,7 @@ set(
         src/mc_Float.cpp
         src/mc_MeshOptimizer.cpp
         src/mc_StackAllocator.cpp
-        src/mc_VertexDecompressor.cpp
-        src/mc_VertexCodec.cpp
+        src/mc_Entropy.cpp
         src/mc_IndexRemap.cpp
         src/mc_Unknown.cpp
         src/mc_VertexRemap.cpp

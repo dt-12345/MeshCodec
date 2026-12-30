@@ -1,8 +1,8 @@
 #include "mc_DecompContext.h"
+#include "mc_Entropy.h"
 #include "mc_MeshOptimizer.h"
 #include "mc_StackAllocator.h"
 #include "mc_VertexDecompContext.h"
-#include "mc_VertexDecompressor.h"
 
 namespace mc {
 

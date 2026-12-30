@@ -1,11 +1,11 @@
 #pragma once
 
 #include "mc_CompressionFormat.h"
+#include "mc_Entropy.h"
 #include "mc_IndexDecompressor.h"
 #include "mc_IndexBuffer.h"
 #include "mc_StreamContext.h"
 #include "mc_VertexDecompContext.h"
-#include "mc_VertexDecompressor.h"
 
 #include "zstd.h"
 

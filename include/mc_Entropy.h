@@ -1,7 +1,9 @@
 #pragma once
 
-#include "mc_Types.h"
+#include "mc_AttributeCodec.h"
 #include "mc_DecompContext.h"
+
+#include "zstd.h"
 
 namespace mc {
 
@@ -77,5 +79,26 @@ void DecodeInterleaved(T* dst, u32 totalSize, u32 componentCount, u32 groupSizeF
 
 template <typename T>
 void DecodeBlocks(T* dst, u32 totalSize, DecodingContext* decodeCtx, DecompContext& decompCtx);
+
+struct DecodingContext;
+class StackAllocator;
+
+class VertexDecompressor {
+public:
+    VertexDecompressor() = default;
+
+    void Initialize(u32, ZSTD_DCtx*, StackAllocator*);
+    void Finalize();
+
+    void* ProcessBlock(u8*& dst, ElementType type, s32 componentCount, s32 elementCount, u32 extraOutSize, DecompContext& ctx);
+
+private:
+    ZSTD_DCtx* mDCtx;
+    u8* mZstdOutputBuffer;
+    u32 mZstdOutputBufferOffset;
+    u32 mZstdOutputBufferSize;
+    DecodingContext* mDecodingContext;
+    StackAllocator* mStackAllocator;
+};
 
 } // namespace mc

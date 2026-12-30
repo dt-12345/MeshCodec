@@ -164,7 +164,7 @@ static Context DecodeTableValuesWithContext(u16* dst, u32 count, DecompContext& 
     return ctx;
 }
 
-static void GenArithmeticTable(ArithmeticTable* tbl, s32 valueCount, s32 maxIndexBitSize, DecompContext& ctx) {
+static void GenFSETable(FSETable* tbl, s32 valueCount, s32 maxIndexBitSize, DecompContext& ctx) {
     u16* values = reinterpret_cast<u16*>(tbl->values + TABLE_SIZE) - valueCount;
     u16* valueCounts = reinterpret_cast<u16*>(tbl->entries + TABLE_SIZE) - valueCount;
 
@@ -192,7 +192,7 @@ static void GenArithmeticTable(ArithmeticTable* tbl, s32 valueCount, s32 maxInde
     );
 
     // Build table
-    ArithmeticTable::Entry* entry = tbl->entries;
+    FSETable::Entry* entry = tbl->entries;
     u16* outValues = tbl->values;
     for (s32 i = 1; i < valueCount; ++i) {
         const u16 count = *valueCounts++;
@@ -350,8 +350,8 @@ void GenDecodingTable(DecodingContext* decodeCtx, DecompContext& decompCtx) {
     decodeCtx->encoding = static_cast<ByteStreamEncoding>(decompCtx.bitStream0.ReadBackwards(1));
     decodeCtx->maxIndexBitSize = decompCtx.bitStream0.ReadBackwards(4);
 
-    if (decodeCtx->encoding == ByteStreamEncoding::Arithmetic) {
-        GenArithmeticTable(&decodeCtx->arithmeticTable, valueCount, decodeCtx->maxIndexBitSize, decompCtx);
+    if (decodeCtx->encoding == ByteStreamEncoding::FSE) {
+        GenFSETable(&decodeCtx->fseTable, valueCount, decodeCtx->maxIndexBitSize, decompCtx);
     } else {
         GenHuffmanTable(&decodeCtx->frequencyTable, decompCtx, valueCount, decodeCtx->maxIndexBitSize);
     }
@@ -372,7 +372,7 @@ struct DecodeInfo {
     spaced by stride elements              next group
 */
 template <typename T>
-static void DecodeArithmetic(ArithmeticDecodingContext& ctx, DecodeInfo<T>& info, BufferView& buffer, const ArithmeticTable* tbl, u32 indexBitSize) {
+static void DecodeFSE(FSEDecodingContext& ctx, DecodeInfo<T>& info, BufferView& buffer, const FSETable* tbl, u32 indexBitSize) {
     const u8* inStream = buffer.ptr + buffer.offset;
     // ctx._20 is a bitfield representing which indexMask fields are missing
     // ex. if bit 0 of ctx._20 is set, then ctx.indexMasks[0] is skipped
@@ -474,13 +474,13 @@ static void DecodeRLE(T* dst, u32 value, u32 count, u32 stride) {
 template <typename T>
 void DecodeTable(T* dst, u32 stride, u32 count, DecodingContext* decodeCtx, BufferView& view, DecompContext& decompCtx) {
     switch (decodeCtx->encoding) {
-        case ByteStreamEncoding::Arithmetic: {
+        case ByteStreamEncoding::FSE: {
             DecodeInfo<T> info;
             info.totalSize = stride * count;
             info.output = dst;
             info.count = count;
             info.stride = stride;
-            DecodeArithmetic(decodeCtx->arithmeticCtx, info, view, &decodeCtx->arithmeticTable, decodeCtx->maxIndexBitSize);
+            DecodeFSE(decodeCtx->fseCtx, info, view, &decodeCtx->fseTable, decodeCtx->maxIndexBitSize);
             break;
         }
         case ByteStreamEncoding::Huffman:

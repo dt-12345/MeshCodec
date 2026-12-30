@@ -6,12 +6,12 @@
 namespace mc {
 
 enum class ByteStreamEncoding : u32 {
-    Arithmetic,
+    FSE,
     Huffman,
     RLE,
 };
 
-struct ArithmeticDecodingContext {
+struct FSEDecodingContext {
     u64 indexMasks[4];
     u32 skipIndexBitmask;
     u64 _28;
@@ -27,7 +27,7 @@ struct ArithmeticDecodingContext {
 
 inline constexpr size_t TABLE_SIZE = 0x800;
 
-struct ArithmeticTable {
+struct FSETable {
     struct Entry {
         u16 index; // index of this entry among entries with the same value
         u16 count; // how many entries share the same value
@@ -52,9 +52,9 @@ struct alignas(0x40) DecodingContext {
     ByteStreamEncoding encoding;
     u32 maxIndexBitSize;
     u32 repeatEncodingValue;
-    ArithmeticDecodingContext arithmeticCtx;
+    FSEDecodingContext fseCtx;
     union {
-        ArithmeticTable arithmeticTable;
+        FSETable fseTable;
         HuffmanTable frequencyTable;
     };
 };

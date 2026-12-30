@@ -24,10 +24,9 @@ public:
         size_t workMemorySize;
     };
 
-    Decompressor(void* mem, size_t memSize, u64 type)
-        : mAllocator(mem, memSize, type) {}
+    Decompressor(void* mem, size_t memSize, u64 type) : mAllocator(mem, memSize, type) {}
 
-    s32 DecompressFrame(const u8* data, size_t size);
+    s32 DecompressFrame(const void* data, size_t size);
 
     void SetFPUState(u32 state) {
         mPreviousFPUState = state;
@@ -56,21 +55,14 @@ public:
 
 private:
     StackAllocator mAllocator;
-    CodecBase* mCodec;
-    u32 mStreamOffset;
-    u32 mFrameEndOffset;
-    u32 mPreviousFPUState;
+    CodecBase* mCodec           = nullptr;
+    u32 mStreamOffset           = 0;
+    u32 mFrameEndOffset         = 0;
+    u32 mPreviousFPUState       = 0;
     [[maybe_unused]] u8 _44[0x80 - 0x44];
 };
 
-struct CompressionFlags {
-    CodecType codec;
-    u32 _04;
-};
-
-s32 CreateDecompressor(Decompressor**, const CompressionFlags&, const Decompressor::InitArg&, const ResFrameSize*, u64);
-s32 CreateDecompressor(Decompressor**, const Decompressor::InitArg&, const ResCompressionHeader*, u64);
-
-u32 ConvertResult(u64);
+u32 Decompress(const Decompressor::InitArg& arg, const void* data, size_t size);
+u32 CreateDecompressor(Decompressor** out, const Decompressor::InitArg& arg, const void* data, size_t size);
 
 } // namespace mc

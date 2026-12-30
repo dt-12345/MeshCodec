@@ -33,6 +33,7 @@ set(
         include/mc_IndexBuffer.h
         include/mc_IndexDecompressor.h
         include/mc_IndexRemap.h
+        include/mc_MeshDecompression.h
         include/mc_MeshOptimizer.h
         include/mc_StackAllocator.h
         include/mc_StreamContext.h
@@ -63,6 +64,7 @@ set(
         src/mc_Unknown.cpp
         src/mc_VertexRemap.cpp
         src/mc_Zstd.cpp
+        src/mc_MeshDecompression.cpp
 
         # not real
         src/mc_Utility.cpp

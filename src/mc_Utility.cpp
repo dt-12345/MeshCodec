@@ -1,6 +1,7 @@
 #include "mc_Codec.h"
 #include "mc_Decompression.h"
 #include "mc_MeshCodec.h"
+#include "mc_MeshDecompression.h"
 #include "mc_StackAllocator.h"
 #include "mc_Zstd.h"
 
@@ -59,50 +60,6 @@ size_t GetFrameSize(const ResCompressionHeader* header) {
     return header->sizeInfo.streamOffset.get() + header->sizeInfo.endOffset.get();
 }
 
-u32 DecompressFMSH(void* dst, size_t dstSize [[maybe_unused]], const void* src, size_t srcSize, void* workBuffer) {
-    const ResMeshCodecHeader* header = reinterpret_cast<const ResMeshCodecHeader*>(src);
-
-    StreamContext indexContext{
-        .stream = reinterpret_cast<u8*>(dst),
-        .size = header->indexOutputSize,
-        .alignment = header->indexAlign,
-    };
-    StreamContext vertexContext{
-        .stream = reinterpret_cast<u8*>((reinterpret_cast<uintptr_t>(dst) + header->vertexAlign + indexContext.size - 1) & -header->vertexAlign),
-        .size = header->vertexOutputSize,
-        .alignment = header->vertexAlign,
-    };
-    
-    Decompressor::InitArg initArg{
-        .indexStream = &indexContext,
-        .vertexStream = &vertexContext,
-        .workMemory = workBuffer,
-        .workMemorySize = header->workMemSize,
-    };
-
-    Decompressor* allocator;
-    s32 result = CreateDecompressor(&allocator, initArg, &header->compHeader, 8);
-    s32 blockSize = result;
-
-    if (result > -1) {
-        u32 offset = 0x22;
-        const u8* pos = reinterpret_cast<u8*>(reinterpret_cast<uintptr_t>(src) + 0x22);
-        
-        while (result > -1) {
-            if (blockSize == 0) {
-                return offset != srcSize ? 0x1c : 0;
-            }
-            
-            offset += blockSize;
-            result = allocator->DecompressFrame(pos, blockSize);
-            pos += blockSize;
-            blockSize = result;
-        }
-    }
-
-    return ConvertResult(static_cast<u64>(result));
-}
-
 bool DecompressMC(void* dst, size_t dstSize, const void* src, size_t srcSize, void* workBuffer, size_t workBufferSize) {
     if (srcSize < 0xc || src == nullptr)
         return false;
@@ -131,8 +88,10 @@ bool DecompressMC(void* dst, size_t dstSize, const void* src, size_t srcSize, vo
     u8* output = reinterpret_cast<u8*>(dst);
     do {
         result = ZSTD_decompressContinue(dctx, output, remainingOutput, ptr, size);
-        if (ZSTD_isError(result))
+        if (ZSTD_isError(result)) {
+            ZSTD_freeDCtx(dctx);
             return false;
+        }
         ptr += size;
         remaining -= size;
         size = ZSTD_nextSrcSizeToDecompress(dctx);
@@ -141,15 +100,17 @@ bool DecompressMC(void* dst, size_t dstSize, const void* src, size_t srcSize, vo
     } while (size != 0);
     ZSTD_freeDCtx(dctx);
 
-    if (!HasFMSHSection(dst))
+    if (!HasFMSHSection(dst)) {
         return true;
+    }
 
     auto fileHeader = reinterpret_cast<const BinaryFileHeader*>(dst);
 
-    auto fmshHeader = reinterpret_cast<const ResMeshCodecHeader*>(AlignUp(ptr, 4));
+    auto fmshHeader = reinterpret_cast<const ResMeshHeader*>(AlignUp(ptr, 4));
 
-    if (fmshHeader->magic != ResMeshCodecHeader::cMagic)
+    if (fmshHeader->magic != ResMeshHeader::cMagic) {
         return false;
+    }
     
     // for whatever reason, with some files, ZSTD_decompressContinue writes way past the end of the buffer (even though it returns the correct size)
     // unsure if this is because Nintendo made changes to the zstd implementation, but we can fix this with a hack by memsetting everything
@@ -164,25 +125,22 @@ bool DecompressMC(void* dst, size_t dstSize, const void* src, size_t srcSize, vo
     sizeHeader[0] = reinterpret_cast<uintptr_t>(output) - reinterpret_cast<uintptr_t>(dst);
     sizeHeader[1] = decompressedSize;
 
-    const size_t compressedSize = remaining - static_cast<size_t>(reinterpret_cast<const u8*>(fmshHeader) - ptr);
+    auto work = aligned_unique_ptr<void>();
     if (workBuffer) {
-        if (workBufferSize < fmshHeader->workMemSize)
+        if (workBufferSize < fmshHeader->workMemSize) {
             return false;
-        
-        if (DecompressFMSH(output, fmshHeader->vertexOutputSize + fmshHeader->indexOutputSize, fmshHeader, compressedSize, workBuffer)) // 0 == success
-            return false;
+        }
     } else {
-        auto work = AllocateAligned(fmshHeader->workMemSize, alignof(StackAllocator));
-
-        if (DecompressFMSH(output, fmshHeader->vertexOutputSize + fmshHeader->indexOutputSize, fmshHeader, compressedSize, work.get())) // 0 == success
-            return false;
+        work = AllocateAligned(fmshHeader->workMemSize, alignof(StackAllocator));
+        workBuffer = work.get();
     }
 
-    return true;
+    const size_t compressedSize = remaining - static_cast<size_t>(reinterpret_cast<const u8*>(fmshHeader) - ptr);
+    return DecompressMesh(output, fmshHeader->vertexOutputSize + fmshHeader->indexOutputSize, fmshHeader, compressedSize, workBuffer) == 0;
 }
 
 bool DecompressChunk(void* dst, size_t dstSize, const void* src, size_t srcSize, void* workBuffer, size_t workBufferSize) {
-    if (srcSize < 0x1c)
+    if (srcSize < sizeof(ResChunkHeader))
         return false;
     
     auto header = reinterpret_cast<const ResChunkHeader*>(src);
@@ -220,27 +178,7 @@ bool DecompressChunk(void* dst, size_t dstSize, const void* src, size_t srcSize,
         .workMemorySize = header->workMemSize,
     };
 
-    Decompressor* decompressor;
-    s32 result = CreateDecompressor(&decompressor, initArg, &header->compHeader, 8);
-    s32 blockSize = result;
-
-    if (result > -1) {
-        u32 offset = 0x1c;
-        const u8* pos = reinterpret_cast<u8*>(reinterpret_cast<uintptr_t>(src) + 0x1c);
-        
-        while (result > -1) {
-            if (blockSize == 0) {
-                return offset == srcSize;
-            }
-            
-            offset += blockSize;
-            result = decompressor->DecompressFrame(pos, blockSize);
-            pos += blockSize;
-            blockSize = result;
-        }
-    }
-
-    return ConvertResult(static_cast<u64>(result)) == 0;
+    return Decompress(initArg, header + 1, srcSize - sizeof(ResChunkHeader)) == 0;
 }
 
 std::size_t GetQuadDecompressedSize(const void* src, size_t srcSize) {

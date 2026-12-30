@@ -21,7 +21,7 @@ enum class CodecType {
     Null, ZStandard, MeshCodec, Invalid
 };
 
-#pragma pack(push, 1) // I hope this isn't a windows only thing
+#pragma pack(push, 1)
 struct ResFrameSize {
     u24 streamOffset;
     u24 endOffset;

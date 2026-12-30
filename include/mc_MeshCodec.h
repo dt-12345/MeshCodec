@@ -6,22 +6,6 @@ namespace mc {
 
 size_t GetFrameSize(const ResCompressionHeader* header);
 
-// the following is for .bfres.mc files
-
-struct ResMeshCodecHeader {
-    u32 magic; // FMSH
-    u32 version;
-    u32 workMemSize;
-    u32 _0c;
-    u32 indexOutputSize;
-    u32 vertexOutputSize;
-    u8 indexAlign;
-    u8 vertexAlign;
-    ResCompressionHeader compHeader;
-
-    static constexpr u32 cMagic = 0x48534d46;
-};
-
 struct ResMeshCodecPackageHeader {
     u32 magic; // MCPK
     u8 versionMicro;
@@ -36,9 +20,6 @@ struct ResMeshCodecPackageHeader {
     static constexpr u32 cMagic = 0x4b50434d;
 };
 
-// 0x7100da3958 on 1.2.1
-// src is a pointer to header struct above, decompresses just the vertex + index buffers
-u32 DecompressFMSH(void* dst, size_t dstSize [[maybe_unused]], const void* src, size_t srcSize, void* workBuffer);
 // this decompresses a full .bfres.mc file
 bool DecompressMC(void* dst, size_t dstSize, const void* src, size_t srcSize, void* workBuffer = nullptr, size_t workBufferSize = 0);
 
@@ -51,7 +32,6 @@ struct ResChunkHeader {
     u32 indexOutputSize;
     u32 decompressedSize;
     u32 workMemSize;
-    ResCompressionHeader compHeader;
 };
 
 bool DecompressChunk(void* dst, size_t dstSize, const void* src, size_t srcSize, void* workBuffer = nullptr, size_t workBufferSize = 0);

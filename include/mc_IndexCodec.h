@@ -2,7 +2,7 @@
 
 #include "mc_Types.h"
 
-#include "mc_IndexStreamContext.h"
+#include "mc_IndexBuffer.h"
 
 /*
 Since I'm too lazy to do an entire fork of meshoptimizer and

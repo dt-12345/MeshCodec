@@ -3,7 +3,7 @@
 #include "mc_Types.h"
 
 #include "mc_IndexDecompressor.h"
-#include "mc_IndexStreamContext.h"
+#include "mc_IndexBuffer.h"
 #include "mc_StreamContext.h"
 #include "mc_VertexDecompContext.h"
 #include "mc_VertexDecompressor.h"
@@ -88,7 +88,7 @@ private:
     u32 mRemainingVertexSize;
     u32 mCurrentVertexOffset;
     IndexDecompressor mIndexDecompressor;
-    IndexStreamContext mIndexStreamContext;
+    IndexBuffer mIndexBuffer;
     bool mHasIndexBuffer;
     VertexStreamContext mVertexStreamContext;
     u32 mStage;

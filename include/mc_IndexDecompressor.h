@@ -1,7 +1,7 @@
 #pragma once
 
 #include "mc_Types.h"
-#include "mc_IndexStreamContext.h"
+#include "mc_IndexBuffer.h"
 
 #include "zstd.h"
 

@@ -12,18 +12,18 @@ namespace mc {
 void MeshCodec::Initialize(const StreamContext* indexStream, const StreamContext* vertexStream, u32 a3, StackAllocator* allocator) {
     mStackAllocator = allocator;
     
-    mIndexStreamContext.baseIndex = 0;
-    mIndexStreamContext.indicesRemaining = 0;
-    mIndexStreamContext.blocksRemaining = 0;
-    mIndexStreamContext.streamCount = 0;
-    mIndexStreamContext.indexFormat = IndexFormat::Invalid;
-    mIndexStreamContext.encodingType = EncodingType::Invalid;
-    mIndexStreamContext.blockCount = 0;
-    mIndexStreamContext.rawCount = 0;
-    mIndexStreamContext.indexOffset = 0;
-    mIndexStreamContext.streamContext.stream = indexStream->stream;
-    mIndexStreamContext.streamContext.size = indexStream->size;
-    mIndexStreamContext.streamContext.alignment = indexStream->alignment;
+    mIndexBuffer.baseIndex = 0;
+    mIndexBuffer.indicesRemaining = 0;
+    mIndexBuffer.blocksRemaining = 0;
+    mIndexBuffer.streamCount = 0;
+    mIndexBuffer.indexFormat = IndexFormat::Invalid;
+    mIndexBuffer.encodingType = EncodingType::Invalid;
+    mIndexBuffer.blockCount = 0;
+    mIndexBuffer.rawCount = 0;
+    mIndexBuffer.indexOffset = 0;
+    mIndexBuffer.streamContext.stream = indexStream->stream;
+    mIndexBuffer.streamContext.size = indexStream->size;
+    mIndexBuffer.streamContext.alignment = indexStream->alignment;
     mHasIndexBuffer = false;
 
     mVertexDecompContext.groupMask = 0;
@@ -81,7 +81,7 @@ void MeshCodec::Decompress(DecompContext& ctx) {
     while (numBlocks) {
         {
             --numBlocks;
-            mHasIndexBuffer = mIndexStreamContext.ParseIndexHeader(ctx);
+            mHasIndexBuffer = mIndexBuffer.ParseIndexHeader(ctx);
             u32 vertexCount = meshopt::decodeVByte(ctx.currentPos);
             u32 attrInfo = ctx.bitStream0.ReadBackwards(5);
             u32 attrCount = attrInfo & 0xf;
@@ -202,12 +202,12 @@ void MeshCodec::Decompress(DecompContext& ctx) {
 
     
             if (mHasIndexBuffer && mIndexBlockCountForUnencoded > 0) {
-                mIndexStreamContext.Decompress(mIndexDecompressor, ctx, mNumVertices, nullptr, 0, std::min(mMaxVertexCopyCount, mNumVertices), mStackAllocator);
+                mIndexBuffer.Decompress(mIndexDecompressor, ctx, mNumVertices, nullptr, 0, std::min(mMaxVertexCopyCount, mNumVertices), mStackAllocator);
                 if (mIndexBlockCountForUnencoded - 1) {
                     u32 copied = 0;
                     for (u32 i = mIndexBlockCountForUnencoded - 1; i != 0; --i) {
                         copied += mMaxVertexCopyCount;
-                        mIndexStreamContext.Decompress(mIndexDecompressor, ctx, mNumVertices, nullptr, copied, std::min(mMaxVertexCopyCount, mNumVertices), mStackAllocator);
+                        mIndexBuffer.Decompress(mIndexDecompressor, ctx, mNumVertices, nullptr, copied, std::min(mMaxVertexCopyCount, mNumVertices), mStackAllocator);
                     }
                 }
             }
@@ -256,7 +256,7 @@ void MeshCodec::Decompress(DecompContext& ctx) {
             
             --numBlocks;
             if (mHasIndexBuffer) {
-                mIndexStreamContext.Decompress(mIndexDecompressor, ctx, mNumVertices, tbl, mVerticesProcessed, vertexCount, mStackAllocator);
+                mIndexBuffer.Decompress(mIndexDecompressor, ctx, mNumVertices, tbl, mVerticesProcessed, vertexCount, mStackAllocator);
             }
             mVertexStreamContext.indexBufferTable = tbl;
         }

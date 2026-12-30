@@ -30,8 +30,9 @@ set(
         include/mc_DecompContext.h
         include/mc_Decompression.h
         include/mc_Float.h
+        include/mc_IndexBuffer.h
         include/mc_IndexDecompressor.h
-        include/mc_IndexStreamContext.h
+        include/mc_MeshOptimizer.h
         include/mc_StackAllocator.h
         include/mc_StreamContext.h
         include/mc_VertexDecompContext.h
@@ -42,22 +43,24 @@ set(
 
 set(
     MESH_CODEC_SOURCES
-        src/mc_AttributeCodec.cpp
-        src/mc_AttributeStreamInfo.cpp
         src/mc_Decompression.cpp
-        src/mc_Float.cpp
+        src/mc_MeshCodec.cpp
+        src/mc_IndexBuffer.cpp
         src/mc_IndexCodec.cpp
         src/mc_IndexDecompressor.cpp
-        src/mc_IndexStreamContext.cpp
-        src/mc_MeshCodec.cpp
-        src/mc_NullCodec.cpp
-        src/mc_StackAllocator.cpp
-        src/mc_VertexCodec.cpp
         src/mc_VertexDecompContext.cpp
-        src/mc_VertexDecompressor.cpp
-        src/mc_Zstd.cpp
+        src/mc_AttributeStreamInfo.cpp
+        src/mc_AttributeCodec.cpp
+        src/mc_NullCodec.cpp
         src/mc_ZstdCodec.cpp
+        src/mc_Float.cpp
+        src/mc_MeshOptimizer.cpp
+        src/mc_StackAllocator.cpp
+        src/mc_VertexDecompressor.cpp
+        src/mc_VertexCodec.cpp
+        src/mc_Zstd.cpp
 
+        # not real
         src/mc_Utility.cpp
 )
 

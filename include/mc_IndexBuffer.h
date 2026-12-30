@@ -24,7 +24,7 @@ enum class EncodingType : u32 {
     Invalid = 4,
 };
 
-struct IndexStreamContext {
+struct IndexBuffer {
     IndexFormat indexFormat;
     EncodingType encodingType;
     u32 blockCount;

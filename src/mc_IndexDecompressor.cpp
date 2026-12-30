@@ -129,4 +129,32 @@ u32 IndexDecompressor::Decompress3(void* dst, IndexFormat indexFormat, u32 count
     return count - indexCount;
 }
 
+u32 DecompressIndexStream(ZSTD_DCtx* dctx, DecompContext* ctx, const u8*& outBuf, WorkBuffer& buffer, s32 numBlocks) {
+    u32 offset;
+    u32 size;
+    const u8* base;
+    if (buffer.offset + numBlocks * 0x20000 > buffer.capacity) {
+        buffer.size = buffer.offset;
+        offset = 0;
+        size = buffer.offset;
+        base = buffer.addr;
+    } else {
+        size = buffer.size;
+        offset = buffer.offset;
+        base = outBuf;
+    }
+
+    InsertBlocks(dctx, buffer.addr + offset, size - offset, buffer.addr, offset);
+
+    for (s32 i = 0; i < numBlocks; ++i) {
+        u32 inSize = meshopt::decodeVByte(ctx->currentPos);
+        offset += ProcessBlock(dctx, buffer.addr + offset, 0x20000, ctx->currentPos, inSize, ctx->bitStream0.ReadBackwards(1));
+        ctx->currentPos += inSize;
+    }
+
+    outBuf = base;
+    buffer.offset = offset;
+    return static_cast<u32>(offset + reinterpret_cast<uintptr_t>(buffer.addr) - reinterpret_cast<uintptr_t>(base));
+}
+
 } // namespace mc

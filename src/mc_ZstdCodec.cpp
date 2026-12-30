@@ -6,7 +6,6 @@
 #include "mc_IndexCodec.h"
 
 #include <algorithm>
-#include <cstring>
 
 namespace mc {
 

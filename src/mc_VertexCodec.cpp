@@ -59,9 +59,8 @@ static u32 ReadEncodedDelta(BitStreamReader& stream, u32 magnitude) {
     const u32 power = MagnitudeToPower(magnitude);
     const u64 raw = stream.ReadBackwards();
     const u32 nbits = CalcEncodingBits(raw, power);
-    const u32 delta = UnpackEncoded(raw, nbits, power);
     stream.AdvanceStreamValue(raw, nbits);
-    return delta;
+    return UnpackEncoded(raw, nbits, power);
 }
 
 static u32 ReadEncoded(BitStreamReader& stream, u32 count) {
@@ -82,7 +81,7 @@ static u32 CalcMagnitudeValue(u32 delta) {
     return PowerToMagnitude(std::bit_width(delta));
 }
 
-static u32 UpdateMagnitude(u32 magnitude, u32 delta, u32 deltaWeight = 4) {
+static u32 UpdateMagnitude(u32 magnitude, u32 delta, u32 deltaWeight) {
     // deltaWeight should be between 0 and 16
     // ex. deltaWeight = 4 => 0.75 * magnitude + 0.25 * ceil(log2(delta + 1)) * 256
     return magnitude * (0x10 - deltaWeight) / 0x10 +  CalcMagnitudeValue(delta) * deltaWeight / 0x10;
@@ -175,7 +174,7 @@ void GenDecodingTable0(void* dst, s32 count0, s32 maxIndexBitSize, DecompContext
             const auto delta = ReadEncodedDelta(ctx.bitStream0, magnitude);
             accumulator += delta;
             values[i] = static_cast<u16>(accumulator++);
-            magnitude = UpdateMagnitude(magnitude, delta);
+            magnitude = UpdateMagnitude(magnitude, delta, 4);
         }
     } else {
         GenDecodingTableValues_(values, count0, ctx, 0, 3, 0);
@@ -276,7 +275,7 @@ void GenFrequencyTable(FrequencyTableEntry* tbl, DecompContext& ctx, u32 valueCo
             tbl[valueScratchIndex++].value = static_cast<u16>(currentValue++);
 
             --valueCountAtDepth;
-            baseMagnitude = UpdateMagnitude(baseMagnitude, delta);
+            baseMagnitude = UpdateMagnitude(baseMagnitude, delta, 4);
         }
     }
 

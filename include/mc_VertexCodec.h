@@ -3,12 +3,6 @@
 #include "mc_Types.h"
 #include "mc_DecompContext.h"
 
-// unlike the index codec, the stuff here seems to not be based on meshoptimizer with the exception of the unzigzag utility function
-// they generate a "decoding table" with pairs of values + index sizes in bits
-// then they read the three bit streams in parallel while referencing this table to generate the output
-// this output is then decoded into the vertex encoding info (vertex groups each with a certain number of vertices, backrefs, and a backref offset)
-// the final output is then derived using this encoding info and a new decoding stream
-
 namespace mc {
 
 enum class ByteStreamEncoding : u32 {
@@ -79,6 +73,9 @@ template <typename T>
 void DecodeTable(T* dst, u32 stride, u32 count, DecodingContext* decodeCtx, BufferView& view, DecompContext& decompCtx);
 
 template <typename T>
-void DecodeByteStream(T* dst, u32 totalSize, u32 componentCount, u32 groupSizeFactorLog2, DecodingContext* decodeCtx, DecompContext& decompCtx);
+void DecodeInterleaved(T* dst, u32 totalSize, u32 componentCount, u32 groupSizeFactorLog2, DecodingContext* decodeCtx, DecompContext& decompCtx);
+
+template <typename T>
+void DecodeBlocks(T* dst, u32 totalSize, DecodingContext* decodeCtx, DecompContext& decompCtx);
 
 } // namespace mc

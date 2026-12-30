@@ -143,7 +143,7 @@ bool DecompressMC(void* dst, size_t dstSize, const void* src, size_t srcSize, vo
 
     auto fileHeader = reinterpret_cast<const BinaryFileHeader*>(dst);
 
-    auto fmshHeader = reinterpret_cast<const ResMeshCodecHeader*>(Align(ptr, 4));
+    auto fmshHeader = reinterpret_cast<const ResMeshCodecHeader*>(AlignUp(ptr, 4));
 
     if (fmshHeader->magic != ResMeshCodecHeader::cMagic)
         return false;
@@ -156,8 +156,8 @@ bool DecompressMC(void* dst, size_t dstSize, const void* src, size_t srcSize, vo
     std::memset(reinterpret_cast<u8*>(dst) + fileHeader->fileSize, 0, dstSize - fileHeader->fileSize);
     
     const u32 align = std::max(fmshHeader->vertexAlign, fmshHeader->indexAlign);
-    output = Align(Align(reinterpret_cast<u8*>(dst) + fileHeader->fileSize, 8) + 0x120, align);
-    u32* sizeHeader = reinterpret_cast<u32*>(Align(reinterpret_cast<u8*>(dst) + fileHeader->fileSize, 8));
+    output = AlignUp(AlignUp(reinterpret_cast<u8*>(dst) + fileHeader->fileSize, 8) + 0x120, align);
+    u32* sizeHeader = reinterpret_cast<u32*>(AlignUp(reinterpret_cast<u8*>(dst) + fileHeader->fileSize, 8));
     sizeHeader[0] = reinterpret_cast<uintptr_t>(output) - reinterpret_cast<uintptr_t>(dst);
     sizeHeader[1] = decompressedSize;
 

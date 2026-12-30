@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <type_traits>
 
 #ifdef _MSC_VER
 #include "float16.h"
@@ -55,8 +56,12 @@ struct u24 {
 static_assert(sizeof(u24) == 3);
 
 template <typename T>
-T Align(T ptr, u32 align) {
-    return reinterpret_cast<T>((reinterpret_cast<uintptr_t>(ptr) + align - 1) & ~(static_cast<u64>(align) - 1));
+T AlignUp(T ptr, u32 align) {
+    if constexpr (std::is_pointer_v<T>) {
+        return reinterpret_cast<T>((reinterpret_cast<uintptr_t>(ptr) + uintptr_t(align) - 1) / uintptr_t(align) * uintptr_t(align));
+    } else {
+        return (ptr + T(align) - 1) / T(align) * T(align);
+    }
 }
 
 #ifdef _MSC_VER

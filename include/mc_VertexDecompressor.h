@@ -16,13 +16,13 @@ public:
     void Initialize(u32, ZSTD_DCtx*, StackAllocator*);
     void Finalize();
 
-    void* ProcessBlock(u8*& dst, ElementType componentType, s32 a3, s32 size, u32 a5, DecompContext& ctx);
+    void* ProcessBlock(u8*& dst, ElementType type, s32 componentCount, s32 elementCount, u32 extraOutSize, DecompContext& ctx);
 
 private:
     ZSTD_DCtx* mDCtx;
-    u8* mBuffer;
-    u32 mOffset;
-    u32 mBufferSize;
+    u8* mZstdOutputBuffer;
+    u32 mZstdOutputBufferOffset;
+    u32 mZstdOutputBufferSize;
     DecodingContext* mDecodingContext;
     StackAllocator* mStackAllocator;
 };

@@ -67,12 +67,10 @@ u32 DecompressIndexStream(ZSTD_DCtx* dctx, DecompContext* ctx, const u8*& outBuf
 
     InsertBlocks(dctx, buffer.addr + offset, size - offset, buffer.addr, offset);
 
-    if (numBlocks) {
-        for (s32 i = 0; i < numBlocks; ++i) {
-            u32 inSize = meshopt::decodeVByte(ctx->currentPos);
-            offset += ProcessBlock(dctx, buffer.addr + offset, 0x20000, ctx->currentPos, inSize, ctx->bitStream0.ReadBackwards(1));
-            ctx->currentPos += inSize;
-        }
+    for (s32 i = 0; i < numBlocks; ++i) {
+        u32 inSize = meshopt::decodeVByte(ctx->currentPos);
+        offset += ProcessBlock(dctx, buffer.addr + offset, 0x20000, ctx->currentPos, inSize, ctx->bitStream0.ReadBackwards(1));
+        ctx->currentPos += inSize;
     }
 
     outBuf = base;
@@ -85,7 +83,7 @@ void DecompressVertexStream(ZSTD_DCtx* dctx, void* dst, s32 dstSize, DecompConte
     s32 dstCapacity = dstSize;
 
     if (dstSize > maxBlockSize) {
-        while(dstCapacity > maxBlockSize) {
+        while (dstCapacity > maxBlockSize) {
             if (isNotCompressed) {
                 std::memcpy(dst, ctx->currentPos, maxBlockSize);
                 ZSTD_insertBlock(dctx, dst, maxBlockSize);

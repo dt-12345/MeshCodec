@@ -498,7 +498,7 @@ template void DecodeTable<u8>(u8* dst, u32 stride, u32 count, DecodingContext* d
 template void DecodeTable<u16>(u16* dst, u32 stride, u32 count, DecodingContext* decodeCtx, BufferView& view, DecompContext& decompCtx);
 
 template <typename T>
-void DecodeByteStream(T* dst, u32 totalSize, u32 componentCount, u32 groupSizeFactorLog2, DecodingContext* decodeCtx, DecompContext& decompCtx) {
+void DecodeInterleaved(T* dst, u32 totalSize, u32 componentCount, u32 groupSizeFactorLog2, DecodingContext* decodeCtx, DecompContext& decompCtx) {
     BufferView view;
     view._08 = 0;
     view.offset = 0;
@@ -533,7 +533,28 @@ void DecodeByteStream(T* dst, u32 totalSize, u32 componentCount, u32 groupSizeFa
     decompCtx.currentPos = view.ptr + view.offset;
 }
 
-template void DecodeByteStream<u8>(u8* dst, u32 totalSize, u32 componentCount, u32 groupSizeFactorLog2, DecodingContext* decodeCtx, DecompContext& decompCtx);
-template void DecodeByteStream<u16>(u16* dst, u32 totalSize, u32 componentCount, u32 groupSizeFactorLog2, DecodingContext* decodeCtx, DecompContext& decompCtx);
+template void DecodeInterleaved<u8>(u8* dst, u32 totalSize, u32 componentCount, u32 groupSizeFactorLog2, DecodingContext* decodeCtx, DecompContext& decompCtx);
+template void DecodeInterleaved<u16>(u16* dst, u32 totalSize, u32 componentCount, u32 groupSizeFactorLog2, DecodingContext* decodeCtx, DecompContext& decompCtx);
+
+template <typename T>
+void DecodeBlocks(T* dst, u32 totalSize, DecodingContext* decodeCtx, DecompContext& decompCtx) {
+    static constexpr u32 MaxBlockSize = 0x40000;
+
+    BufferView view;
+    view.ptr = decompCtx.currentPos;
+    view._08 = 0;
+    view.offset = 0;
+
+    for (u32 offset = 0; offset < totalSize; offset += MaxBlockSize) {
+        const u32 blockSize = std::min(totalSize - offset, MaxBlockSize);
+        GenDecodingTable(decodeCtx, decompCtx);
+        DecodeTable(dst + offset, 1, blockSize, decodeCtx, view, decompCtx);
+    }
+
+    decompCtx.currentPos = view.ptr + view.offset;
+}
+
+template void DecodeBlocks<u8>(u8* dst, u32 totalSize, DecodingContext* decodeCtx, DecompContext& decompCtx);
+template void DecodeBlocks<u16>(u16* dst, u32 totalSize, DecodingContext* decodeCtx, DecompContext& decompCtx);
 
 } // namespace mc

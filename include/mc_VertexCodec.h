@@ -27,9 +27,9 @@ enum class ByteStreamEncoding : u32 {
     RLE,
 };
 
-struct ArithmeticDecodingCtx {
+struct ArithmeticDecodingContext {
     u64 indexMasks[4];
-    u32 indexPresentBitmask;
+    u32 skipIndexBitmask;
     u64 _28;
     u64 _30;
     u64 _38;
@@ -68,7 +68,7 @@ struct alignas(0x40) DecodingContext {
     ByteStreamEncoding encoding;
     u32 maxIndexBitSize;
     u32 repeatEncodingValue;
-    ArithmeticDecodingCtx _10;
+    ArithmeticDecodingContext arithmeticCtx;
     union {
         ArithmeticTable arithmeticTable;
         HuffmanTable frequencyTable;

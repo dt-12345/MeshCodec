@@ -14,7 +14,7 @@ void VertexDecompressor::Initialize(u32, ZSTD_DCtx* dctx, StackAllocator* alloca
     mBufferSize = 0x80000;
     mDecodingContext = allocator->Create<DecodingContext>();
     mStackAllocator = allocator;
-    mDecodingContext->_10.indexPresentBitmask = 0;
+    mDecodingContext->arithmeticCtx.skipIndexBitmask = 0;
 }
 
 void VertexDecompressor::Finalize() {

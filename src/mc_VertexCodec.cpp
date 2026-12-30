@@ -380,11 +380,11 @@ struct DecodeInfo {
     spaced by stride elements              next group
 */
 template <typename T>
-static void DecodeArithmetic(ArithmeticDecodingCtx& ctx, DecodeInfo<T>& info, BufferView& buffer, const ArithmeticTable* tbl, u32 indexBitSize) {
+static void DecodeArithmetic(ArithmeticDecodingContext& ctx, DecodeInfo<T>& info, BufferView& buffer, const ArithmeticTable* tbl, u32 indexBitSize) {
     const u8* inStream = buffer.ptr + buffer.offset;
     // ctx._20 is a bitfield representing which indexMask fields are missing
     // ex. if bit 0 of ctx._20 is set, then ctx.indexMasks[0] is skipped
-    if (u32 setMask = ctx.indexPresentBitmask & 0xf; setMask != 0xf) {
+    if (u32 setMask = ctx.skipIndexBitmask & 0xf; setMask != 0xf) {
         setMask ^= 0xf; // invert mask to select present indices
         while (setMask != 0) {
             const u8 b = *inStream++;
@@ -401,7 +401,7 @@ static void DecodeArithmetic(ArithmeticDecodingCtx& ctx, DecodeInfo<T>& info, Bu
             setMask = UnsetLowestSetBit(setMask);
             
         }
-        ctx.indexPresentBitmask |= 0xf; // since we've filled the mask values, skip doing this next time by disabling all four
+        ctx.skipIndexBitmask |= 0xf; // since we've filled the mask values, skip doing this next time by disabling all four
     }
 
     const u32 mask = (1 << indexBitSize) - 1;
@@ -488,7 +488,7 @@ void DecodeTable(T* dst, u32 stride, u32 count, DecodingContext* decodeCtx, Buff
             info.output = dst;
             info.count = count;
             info.stride = stride;
-            DecodeArithmetic(decodeCtx->_10, info, view, &decodeCtx->arithmeticTable, decodeCtx->maxIndexBitSize);
+            DecodeArithmetic(decodeCtx->arithmeticCtx, info, view, &decodeCtx->arithmeticTable, decodeCtx->maxIndexBitSize);
             break;
         }
         case ByteStreamEncoding::Huffman:

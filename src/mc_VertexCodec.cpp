@@ -1,7 +1,7 @@
 #include "mc_VertexCodec.h"
 #include "mc_BitStream.h"
 
-#include <algorithm> // std::min
+#include <algorithm>
 #include <bit>
 
 /**

@@ -1,8 +1,8 @@
 #include "mc_StackAllocator.h"
 #include "mc_Codec.h"
 
-#include <algorithm> // std::max
-#include <cstdlib> // exit
+#include <algorithm>
+#include <cstdlib>
 
 #ifndef NDEBUG
 #include <iostream>

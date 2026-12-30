@@ -1,9 +1,8 @@
 #include "mc_DecompContext.h"
-#include "mc_IndexCodec.h"
+#include "mc_IndexOptimizer.h"
 #include "mc_MeshOptimizer.h"
-#include "mc_IndexBuffer.h"
 
-#include <cstring> // std::memset
+#include <cstring>
 
 namespace mc {
 

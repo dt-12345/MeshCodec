@@ -1,11 +1,10 @@
+#include "mc_DecompContext.h"
+#include "mc_MeshOptimizer.h"
+#include "mc_StackAllocator.h"
 #include "mc_VertexDecompContext.h"
 #include "mc_VertexDecompressor.h"
-#include "mc_DecompContext.h"
-#include "mc_StackAllocator.h"
 
-#include "mc_IndexCodec.h"
-
-#include <cstring> // std::memset
+#include <cstring>
 
 namespace mc {
 

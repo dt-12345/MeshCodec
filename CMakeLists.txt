@@ -32,6 +32,7 @@ set(
         include/mc_Float.h
         include/mc_IndexBuffer.h
         include/mc_IndexDecompressor.h
+        include/mc_IndexOptimizer.h
         include/mc_MeshOptimizer.h
         include/mc_StackAllocator.h
         include/mc_StreamContext.h
@@ -58,6 +59,7 @@ set(
         src/mc_StackAllocator.cpp
         src/mc_VertexDecompressor.cpp
         src/mc_VertexCodec.cpp
+        src/mc_IndexOptimizer.cpp
         src/mc_Zstd.cpp
 
         # not real

@@ -3,9 +3,9 @@
 
 #include "mc_Float.h"
 
-#include <cmath> // std::sqrt
-#include <cstring> // std::memcpy
-#include <type_traits> // std::is_same_v
+#include <cmath>
+#include <cstring>
+#include <type_traits>
 
 namespace mc {
 

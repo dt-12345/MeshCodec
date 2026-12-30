@@ -1,6 +1,5 @@
 #include "mc_AttributeCodec.h"
-
-#include "mc_IndexCodec.h" // meshopt::decodeVByte
+#include "mc_MeshOptimizer.h" // meshopt::decodeVByte
 
 namespace mc {
 

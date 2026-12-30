@@ -9,9 +9,8 @@
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #endif
 
+#include "mc_MeshOptimizer.h"
 #include "mc_Zstd.h"
-
-#include "mc_IndexCodec.h"
 
 namespace mc {
 

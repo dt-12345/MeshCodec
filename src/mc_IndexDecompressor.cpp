@@ -1,9 +1,9 @@
+#include "mc_DecompContext.h"
+#include "mc_IndexCodec.h"
 #include "mc_IndexDecompressor.h"
 #include "mc_StackAllocator.h"
-#include "mc_DecompContext.h"
-
+#include "mc_MeshOptimizer.h"
 #include "mc_Zstd.h"
-#include "mc_IndexCodec.h"
 
 #include <algorithm>
 

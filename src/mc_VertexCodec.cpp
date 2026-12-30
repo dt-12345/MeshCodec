@@ -25,24 +25,31 @@ inline T unzigzag(T v) {
 
 namespace mc {
 
-u64 GenDecodingTableShifts_(u16* dst, u32 count, DecompContext& ctx, u32 initialPower, u32 deltaWeight, u64 bitInfo) {
+struct EntryInfo {
+    u32 avgEntriesPerValue;
+    u32 entryCount;
+};
+
+u64 GenDecodingTableValueCounts_(u16* dst, u32 count, DecompContext& ctx, u32 initialPower, u32 deltaWeight, EntryInfo entryInfo) {
     u32 base = 0;
 
-    u32 magnitude = initialPower << 10;
-    u32 bits = bitInfo & 0xffffffff;
-    u32 shift = bitInfo >> 0x20;
+    u32 magnitude = PowerToMagnitude(initialPower);
+    // the number of entries per value is stored as delta
+    // the initial value for this is the average number of entries
+    u32 numEntriesForValue = entryInfo.avgEntriesPerValue;
+    u32 entryCount = entryInfo.entryCount;
     while (count != 0) { // the control flow in this loop feels weird, there's probably a better way to do this?
         --count;
         const u32 power = MagnitudeToPower(magnitude);
         const u32 delta = base + ReadEncodedDelta(ctx.bitStream0, magnitude);
-        bits += meshopt::unzigzag(delta);
-        shift -= bits;
-        *dst++ = static_cast<u16>(bits);
+        numEntriesForValue += meshopt::unzigzag(delta);
+        entryCount -= numEntriesForValue;
+        *dst++ = static_cast<u16>(numEntriesForValue);
 
         if (count == 0) break;
 
         base = 0;
-        magnitude = std::min(CalcMagnitudeValue(shift), UpdateMagnitude(magnitude, delta, deltaWeight));
+        magnitude = std::min(CalcMagnitudeValue(entryCount), UpdateMagnitude(magnitude, delta, deltaWeight));
 
         if (delta >> power) continue;
 
@@ -53,21 +60,21 @@ u64 GenDecodingTableShifts_(u16* dst, u32 count, DecompContext& ctx, u32 initial
             const u32 nbits = MagnitudeToPower(magnitude);
             const u32 raw = ctx.bitStream0.ReadBackwards(nbits);
             const u32 delta = nbits == 0 ? 0 : raw;
-            bits += meshopt::unzigzag(delta);
-            shift -= bits;
-            *dst++ = static_cast<u16>(bits);
-            magnitude = std::min(CalcMagnitudeValue(shift), UpdateMagnitude(magnitude, delta, deltaWeight));
+            numEntriesForValue += meshopt::unzigzag(delta);
+            entryCount -= numEntriesForValue;
+            *dst++ = static_cast<u16>(numEntriesForValue);
+            magnitude = std::min(CalcMagnitudeValue(entryCount), UpdateMagnitude(magnitude, delta, deltaWeight));
         }
 
         base = 1 << MagnitudeToPower(magnitude);
     }
 
-    return bits | static_cast<u64>(shift) << 0x20;
+    return numEntriesForValue | static_cast<u64>(entryCount) << 0x20;
 }
 
 u64 GenDecodingTableValues_(u16* dst, u32 count, DecompContext& ctx, u32 initialPower, u32 deltaWeight, u32 bits) {
     u32 base = 0;
-    u32 magnitude = initialPower << 10;
+    u32 magnitude = PowerToMagnitude(initialPower);
 
     while (count != 0) {
         --count;
@@ -120,7 +127,10 @@ void GenDecodingTable0(DecodingTable* tbl, s32 valueCount, s32 maxIndexBitSize, 
     const u32 deltaWeight = valueCount < 0xb ? 0xf : 0xe;
     s32 entryCount = 1 << maxIndexBitSize;
     const s32 avgEntriesPerValue = valueCount != 0 ? entryCount / valueCount : 0;
-    GenDecodingTableShifts_(valueCounts, valueCount - 1, ctx, std::max(maxIndexBitSize, 3) - 2, deltaWeight, avgEntriesPerValue | (static_cast<u64>(entryCount) << 0x20));
+    GenDecodingTableValueCounts_(
+        valueCounts, valueCount - 1, ctx, std::max(maxIndexBitSize, 3) - 2,
+        deltaWeight, { static_cast<u32>(avgEntriesPerValue), static_cast<u32>(entryCount) }
+    );
 
     DecodingTable::Entry* entry = tbl->entries;
     u16* outValues = tbl->values;

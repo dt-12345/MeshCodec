@@ -64,6 +64,16 @@ T AlignUp(T ptr, u32 align) {
     }
 }
 
+template <typename T> requires std::is_pointer_v<T>
+T PtrAdd(T ptr, uintptr_t offset) {
+    return reinterpret_cast<T>(reinterpret_cast<uintptr_t>(ptr) + offset);
+}
+
+template <typename T> requires std::is_pointer_v<T>
+T PtrSub(T ptr, uintptr_t offset) {
+    return reinterpret_cast<T>(reinterpret_cast<uintptr_t>(ptr) - offset);
+}
+
 #ifdef _MSC_VER
     #define UNREACHABLE_DEFAULT_CASE __assume(0);
 #elif defined(__GNUC__)

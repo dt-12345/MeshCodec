@@ -85,6 +85,7 @@ static void CopyMaskedBackrefs(u8* out, u32 stride, u32 offset, u32 nbits, Verte
     }
 }
 
+// stores the first component as a delta of the sum of the remaining components
 template <size_t BitSize, size_t ComponentCount, bool UseTable>
 void DecodeInternalDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
     static_assert(BitSize == 8 || (BitSize == 10 && ComponentCount == 3) || BitSize == 16, "Invalid bit size");
@@ -115,7 +116,7 @@ void DecodeInternalDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unus
                     }
                 } else {
                     for (u32 k = 0; k < ComponentCount; ++k) {
-                        output[k] = *deltaStream++ + src[k];
+                        output[k] = src[k] + *deltaStream++;
                     }
                 }
             } else {
@@ -154,7 +155,7 @@ void DecodeInternalDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unus
     }
 }
 
-// these next three could probably be combined but idk how best to do that without making it too messy
+// reads the value directly from the stream
 template <size_t BitSize, size_t ComponentCount, bool UseTable = false>
 void DecodeRaw(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
     static_assert((BitSize == 2 && ComponentCount == 1) || BitSize == 8 || (BitSize == 10 && ComponentCount == 3) || BitSize == 16 || BitSize == 32, "Invalid bit size");
@@ -237,6 +238,7 @@ void InsertComponents(OutputT* out, InputT*& in, u32 offset, u32 compSize) {
     }
 }
 
+// reads the value directly from the stream (non-byte aligned)
 template <typename InputT, typename OutputT, bool UseTable>
 void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
     static_assert(std::is_same_v<InputT, u8> || std::is_same_v<InputT, u16>, "Invalid input type");

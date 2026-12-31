@@ -81,7 +81,7 @@ void DecodeInternalDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unus
     u32 tableIndex = 0;
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
-        for (u32 j = group.rawCount; j > 0; --j) {
+        for (u32 j = 0; j < group.rawCount; ++j) {
             u32 offset = 0;
             if constexpr (UseTable) {
                 offset = ctx.vertexBufferTable[tableIndex++];
@@ -143,8 +143,9 @@ void DecodeRaw(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], Verte
     const u32 stride = ctx.GetStride();
     u32* output = reinterpret_cast<u32*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
 
-    for (; numGroups; --numGroups) {
-        for (u32 i = groups->rawCount; i != 0; --i) {
+    for (u32 i = 0; i < numGroups; ++i) {
+        const auto& group = groups[i];
+        for (u32 j = 0; j < group.rawCount; ++j) {
             if constexpr (BitSize == 2) {
                 *output = Extract(*output, 0, 30) | Insert(static_cast<u32>(*valueStream++), 30, 2);
             } else if constexpr (BitSize == 30) {
@@ -158,8 +159,8 @@ void DecodeRaw(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], Verte
             }
             output = PtrAdd(output, stride);
         }
-        for (u32 i = groups->copyCount; i != 0; --i) {
-            const auto src = PtrSub(output, groups->backRefOffset);
+        for (u32 j = 0; j < group.copyCount; ++j) {
+            const auto src = PtrSub(output, group.backRefOffset);
             if constexpr (BitSize == 2) {
                 CopyComponent<u32, true>(output, src, 30, 2);
             } else if constexpr (BitSize == 30) {
@@ -169,7 +170,6 @@ void DecodeRaw(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], Verte
             }
             output = PtrAdd(output, stride);
         }
-        ++groups;
     }
 }
 

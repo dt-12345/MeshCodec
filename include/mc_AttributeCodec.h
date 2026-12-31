@@ -56,11 +56,11 @@ struct AttrStreamInfo {
 
 // returns the number of input streams
 using GetStreamInfoFunc = s32 (*)(AttrStreamInfo* info, u32 maxStreams, const u8*& pos, s32 componentCount, s32 componentBitSize, s32 vertexCount);
-using DecodeAttributeFunc = void (*)(VertexStreamContext& ctx, s32 vertexCount, VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining);
+using DecodeAttributeFunc = void (*)(VertexStreamContext& ctx, s32 vertexCount, const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 numStreams);
 
 extern GetStreamInfoFunc sAttributeGetStreamInfoFunctions[0x71];
 extern DecodeAttributeFunc sAttributeDecodeFunctions[0x71];
 
-void DecodeBackrefs(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups);
+void DecodeBackrefs(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups);
 
 } // namespace mc

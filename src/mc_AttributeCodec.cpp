@@ -63,7 +63,7 @@ static void InsertComponent(T* out, T value, u32 offset, u32 nbits) {
 }
 
 template <size_t SIZE>
-static void CopyBackrefs(u8* out, u32 stride, VertexDecodeGroup* groups, u32 numGroups) {
+static void CopyBackrefs(u8* out, u32 stride, const VertexDecodeGroup* groups, u32 numGroups) {
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
         for (u32 j = 0; j < group.copyCount; ++j) {
@@ -74,7 +74,7 @@ static void CopyBackrefs(u8* out, u32 stride, VertexDecodeGroup* groups, u32 num
 }
 
 template <typename T, bool PreserveExisting = true>
-static void CopyMaskedBackrefs(u8* out, u32 stride, u32 offset, u32 nbits, VertexDecodeGroup* groups, u32 numGroups) {
+static void CopyMaskedBackrefs(u8* out, u32 stride, u32 offset, u32 nbits, const VertexDecodeGroup* groups, u32 numGroups) {
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
         for (u32 j = 0; j < group.copyCount; ++j) {
@@ -87,7 +87,7 @@ static void CopyMaskedBackrefs(u8* out, u32 stride, u32 offset, u32 nbits, Verte
 
 // stores the first component as a delta of the sum of the remaining components
 template <size_t BitSize, size_t ComponentCount, bool UseTable>
-void DecodeInternalDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+void DecodeInternalDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(BitSize == 8 || (BitSize == 10 && ComponentCount == 3) || BitSize == 16, "Invalid bit size");
     static_assert(ComponentCount > 1 && ComponentCount < 5, "Invalid component count");
     using InputT = std::conditional_t<(BitSize > 8), u16, u8>;
@@ -156,8 +156,8 @@ void DecodeInternalDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unus
 }
 
 // reads the value directly from the stream
-template <size_t BitSize, size_t ComponentCount, bool UseTable = false>
-void DecodeRaw(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+template <size_t BitSize, size_t ComponentCount, bool UseTable>
+void DecodeRaw(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert((BitSize == 2 && ComponentCount == 1) || BitSize == 8 || (BitSize == 10 && ComponentCount == 3) || BitSize == 16 || BitSize == 32, "Invalid bit size");
     static_assert(ComponentCount > 0 && ComponentCount < 5, "Invalid component count");
     using InputT = std::conditional_t<BitSize == 2 || BitSize == 8, u8, std::conditional_t<BitSize == 10 || BitSize == 16, u16, u32>>;
@@ -240,7 +240,7 @@ void InsertComponents(OutputT* out, InputT*& in, u32 offset, u32 compSize) {
 
 // reads the value directly from the stream (non-byte aligned)
 template <typename InputT, typename OutputT, bool UseTable>
-void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(std::is_same_v<InputT, u8> || std::is_same_v<InputT, u16>, "Invalid input type");
     static_assert(std::is_same_v<OutputT, u32> || std::is_same_v<OutputT, u64>, "Invalid output type");
     
@@ -291,8 +291,15 @@ void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
     }
 }
 
+// negate = 0 => return value
+// negate = 1 => return -value
+template <typename T>
+static T Negate(T value, T negate) {
+    return (value ^ -negate) + negate;
+}
+
 template <size_t BitSize>
-void DecodeXOR1(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+void DecodeXOR1(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(BitSize == 8 || BitSize == 10 || BitSize == 16, "Invalid bit size");
 
     u8* valueStream = inputStreams[0];
@@ -359,7 +366,7 @@ void DecodeXOR1(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], Vert
 }
 
 template <size_t BitSize>
-void DecodeXOR2(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+void DecodeXOR2(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(BitSize == 8 || BitSize == 10 || BitSize == 16, "Invalid bit size");
 
     u8* valueStream = inputStreams[0];
@@ -424,7 +431,7 @@ void DecodeXOR2(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], Vert
 }
 
 template <size_t BitSize>
-void DecodeXOR3(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+void DecodeXOR3(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(BitSize == 8 || BitSize == 16, "Invalid bit size");
 
     u8* valueStream = inputStreams[0];
@@ -477,7 +484,7 @@ void DecodeXOR3(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], Vert
 }
 
 template <size_t BitSize>
-void DecodeXOR4(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+void DecodeXOR4(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(BitSize == 8 || BitSize == 16, "Invalid bit size");
 
     u8* valueStream = inputStreams[0];
@@ -530,7 +537,7 @@ void DecodeXOR4(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], Vert
 }
 
 template <size_t BitSize>
-void DecodeXOR5(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+void DecodeXOR5(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(BitSize == 16 || BitSize == 32, "Invalid bit size");
 
     u8* valueStream = inputStreams[0];
@@ -572,7 +579,7 @@ void DecodeXOR5(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], Vert
 }
 
 template <bool IsType2>
-void DecodeXORCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+void DecodeXORCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     const u32 flags = ctx.attrFlags[ctx.attrIndex];
     const u32 stride = flags >> 0x18;
     const u32 attrShift = flags >> 0x10 & 0xff;
@@ -648,7 +655,7 @@ void DecodeXORCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
 }
 
 template <size_t BitSize, size_t ComponentCount, bool UseTable>
-void DecodeDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+void DecodeDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert((BitSize == 2 && ComponentCount == 1) || BitSize == 8 || (BitSize == 10 && ComponentCount == 3) || BitSize == 16, "Invalid bit size");
     static_assert(ComponentCount > 0 && ComponentCount < 5, "Invalid component count");
     
@@ -797,7 +804,7 @@ void DecodeDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], Ve
 }
 
 template <typename InputT, typename OutputT, bool UseTable>
-void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(std::is_same_v<InputT, u8> || std::is_same_v<InputT, u16>, "Invalid input type");
     static_assert(std::is_same_v<OutputT, u32> || std::is_same_v<OutputT, u64>, "Invalid output type");
     
@@ -1069,7 +1076,7 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
 }
 
 template <size_t BitSize, bool UseTable>
-void DecodeTriangleDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+void DecodeTriangleDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(BitSize == 8 || BitSize == 10 || BitSize == 16, "Invalid bit size");
 
     u8* deltaValues = inputStreams[0];
@@ -1289,7 +1296,7 @@ void DecodeTriangleDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unus
 }
 
 template <bool UseTable>
-void DecodeTriangleDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+void DecodeTriangleDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     u16* deltaValues = reinterpret_cast<u16*>(inputStreams[0]);
     u16* trigDeltas = reinterpret_cast<u16*>(inputStreams[1]);
     const u32 flags = ctx.attrFlags[ctx.attrIndex];
@@ -1397,7 +1404,7 @@ void DecodeTriangleDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[
 }
 
 template <size_t ComponentCount>
-static void WriteHalfFloatDeltas(u16* output, u8** inputStreams, u32 streamsRemaining [[maybe_unused]], const Vec4h& value) {
+static void WriteHalfFloatDeltas(u16* output, u8** inputStreams, u32 streamCount [[maybe_unused]], const Vec4h& value) {
     static_assert(ComponentCount > 0 && ComponentCount < 5, "Invalid component count");
     
     u8* signBits = inputStreams[0];
@@ -1424,7 +1431,7 @@ static void WriteHalfFloatDeltas(u16* output, u8** inputStreams, u32 streamsRema
 }
 
 template <size_t ComponentCount>
-static void WriteFloatDeltas(u32* output, u8** inputStreams, u32 streamsRemaining [[maybe_unused]], const Vec4f& value) {
+static void WriteFloatDeltas(u32* output, u8** inputStreams, u32 streamCount [[maybe_unused]], const Vec4f& value) {
     static_assert(ComponentCount > 0 && ComponentCount < 5, "Invalid component count");
     
     u8* signBits = inputStreams[0];
@@ -1470,7 +1477,7 @@ static inline void SingleToHalf(const Vec4f& value, Vec4h& out) {
 }
 
 template <size_t BitSize, bool UseTable>
-void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining) {
+void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount) {
     static_assert(BitSize == 16 || BitSize == 32, "Invalid bit size");
     const u32 stride = ctx.attrFlags[ctx.attrIndex] >> 0x18;
     u8* output = ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride);
@@ -1488,7 +1495,7 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                             values.raw[1] ^= (offset & 2) << 0xe;
                             values.raw[2] ^= (offset & 4) << 0xd;
                         }
-                        WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamsRemaining, values);
+                        WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
                     } else if constexpr (BitSize == 32) {
                         Vec4f values;
                         std::memcpy(&values, output - (offset >> 3) * stride, sizeof(f32x4));
@@ -1497,7 +1504,7 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                             values.raw[1] ^= (offset & 2) << 0x1e;
                             values.raw[2] ^= (offset & 4) << 0x1d;
                         }
-                        WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamsRemaining, values);
+                        WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamCount, values);
                     } else {
                         static_assert(false, "you shouldn't be here");
                     }
@@ -1519,7 +1526,7 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                             HalfToSingle(value0, temp0); HalfToSingle(value1, temp1); HalfToSingle(value2, temp2);
                             temp.v = temp1.v + temp2.v - temp0.v;
                             SingleToHalf(temp, values);
-                            WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamsRemaining, values);
+                            WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
                         } else if constexpr (BitSize == 32) {
                             f32x4 value0, value1, value2;
                             std::memcpy(&value0, output - index0 * stride, sizeof(f32x4));
@@ -1527,7 +1534,7 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                             std::memcpy(&value2, output - index2 * stride, sizeof(f32x4));
                             Vec4f values;
                             values.v = value1 + value2 - value0;
-                            WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamsRemaining, values);
+                            WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamCount, values);
                         } else {
                             static_assert(false, "you shouldn't be here");
                         }
@@ -1535,10 +1542,10 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                         if (tableIndex == 0) {
                             if constexpr (BitSize == 16) {
                                 Vec4h values = {};
-                                WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamsRemaining, values);
+                                WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
                             } else if constexpr (BitSize == 32) {
                                 Vec4f values = {};
-                                WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamsRemaining, values);
+                                WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamCount, values);
                             } else {
                                 static_assert(false, "you shouldn't be here");
                             }
@@ -1546,11 +1553,11 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                             if constexpr (BitSize == 16) {
                                 Vec4h values;
                                 std::memcpy(&values, output - stride, sizeof(u16) * 3);
-                                WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamsRemaining, values);
+                                WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
                             } else if constexpr (BitSize == 32) {
                                 Vec4f values;
                                 std::memcpy(&values, output - stride, sizeof(u32) * 3);
-                                WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamsRemaining, values);
+                                WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamCount, values);
                             } else {
                                 static_assert(false, "you shouldn't be here");
                             }
@@ -1585,7 +1592,7 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                         HalfToSingle(value0, temp0); HalfToSingle(value1, temp1); HalfToSingle(value2, temp2);
                         temp.v = temp1.v + temp2.v - temp0.v;
                         SingleToHalf(temp, values);
-                        WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamsRemaining, values);
+                        WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
                     } else if constexpr (BitSize == 32) {
                         f32x4 value0, value1, value2;
                         std::memcpy(&value0, output - index0 * stride, sizeof(f32x4));
@@ -1593,7 +1600,7 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                         std::memcpy(&value2, output - index2 * stride, sizeof(f32x4));
                         Vec4f values;
                         values.v = value1 + value2 - value0;
-                        WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamsRemaining, values);
+                        WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamCount, values);
                     } else {
                         static_assert(false, "you shouldn't be here");
                     }
@@ -1601,10 +1608,10 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                     if (tableIndex == 0) {
                         if constexpr (BitSize == 16) {
                             Vec4h values = {};
-                            WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamsRemaining, values);
+                            WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
                         } else if constexpr (BitSize == 32) {
                             Vec4f values = {};
-                            WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamsRemaining, values);
+                            WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamCount, values);
                         } else {
                             static_assert(false, "you shouldn't be here");
                         }
@@ -1612,11 +1619,11 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                         if constexpr (BitSize == 16) {
                             Vec4h values;
                             std::memcpy(&values, output - stride, (BitSize >> 3) * 3);
-                            WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamsRemaining, values);
+                            WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
                         } else if constexpr (BitSize == 32) {
                             Vec4f values;
                             std::memcpy(&values, output - stride, (BitSize >> 3) * 3);
-                            WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamsRemaining, values);
+                            WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamCount, values);
                         } else {
                             static_assert(false, "you shouldn't be here");
                         }
@@ -1636,7 +1643,7 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
 }
 
 template <size_t BitSize>
-void DecodeCrossProduct(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+void DecodeCrossProduct(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(BitSize == 8 || BitSize == 10 || BitSize == 16, "Invalid bit size");
 
     const u8 index0 = *ctx.decompContext->currentPos++;
@@ -1832,7 +1839,7 @@ static Vec2 DecodeTexCoords_(const u8* input, const u8* output, u32 stride, cons
 }
 
 template <typename T>
-void DecodeTriangleTexCoords(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+void DecodeTriangleTexCoords(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(std::is_same_v<T, s16> || std::is_same_v<T, u16>, "Invalid type");
 
     const u32 v = ctx.decompContext->bitStream0.ReadBackwards(5);
@@ -1894,7 +1901,7 @@ void DecodeTriangleTexCoords(VertexStreamContext& ctx, s32 vertexCount [[maybe_u
 }
 
 template <typename T>
-void DecodeTriangleTexCoordsFloat(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining) {
+void DecodeTriangleTexCoordsFloat(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount) {
     static_assert(std::is_same_v<T, f16> || std::is_same_v<T, f32>, "Invalid type");
 
     const u32 v = ctx.decompContext->bitStream0.ReadBackwards(5);
@@ -1929,12 +1936,12 @@ void DecodeTriangleTexCoordsFloat(VertexStreamContext& ctx, s32 vertexCount [[ma
                     Vec4h computed;
                     computed.f[0] = static_cast<f16>(vec.x);
                     computed.f[1] = static_cast<f16>(vec.y);
-                    WriteHalfFloatDeltas<2>(reinterpret_cast<u16*>(output), &inputStreams[1], streamsRemaining - 1, computed);
+                    WriteHalfFloatDeltas<2>(reinterpret_cast<u16*>(output), &inputStreams[1], streamCount - 1, computed);
                 } else if constexpr (std::is_same_v<T, f32>) {
                     Vec4f computed;
                     computed.f[0] = vec.x;
                     computed.f[1] = vec.y;
-                    WriteFloatDeltas<2>(reinterpret_cast<u32*>(output), &inputStreams[1], streamsRemaining - 1, computed);
+                    WriteFloatDeltas<2>(reinterpret_cast<u32*>(output), &inputStreams[1], streamCount - 1, computed);
                 } else {
                     static_assert(false, "you shouldn't be here");
                 }
@@ -1943,10 +1950,10 @@ void DecodeTriangleTexCoordsFloat(VertexStreamContext& ctx, s32 vertexCount [[ma
                 if (tableIndex == 0) {
                     if constexpr (std::is_same_v<T, f16>) {
                         Vec4h computed = {};
-                        WriteHalfFloatDeltas<2>(reinterpret_cast<u16*>(output), &inputStreams[1], streamsRemaining - 1, computed);
+                        WriteHalfFloatDeltas<2>(reinterpret_cast<u16*>(output), &inputStreams[1], streamCount - 1, computed);
                     } else if constexpr (std::is_same_v<T, f32>) {
                         Vec4f computed = {};
-                        WriteFloatDeltas<2>(reinterpret_cast<u32*>(output), &inputStreams[1], streamsRemaining - 1, computed);
+                        WriteFloatDeltas<2>(reinterpret_cast<u32*>(output), &inputStreams[1], streamCount - 1, computed);
                     } else {
                         static_assert(false, "you shouldn't be here");
                     }
@@ -1954,11 +1961,11 @@ void DecodeTriangleTexCoordsFloat(VertexStreamContext& ctx, s32 vertexCount [[ma
                     if constexpr (std::is_same_v<T, f16>) {
                         Vec4h computed;
                         std::memcpy(&computed, output - vertStride, sizeof(T) * 2);
-                        WriteHalfFloatDeltas<2>(reinterpret_cast<u16*>(output), &inputStreams[1], streamsRemaining - 1, computed);
+                        WriteHalfFloatDeltas<2>(reinterpret_cast<u16*>(output), &inputStreams[1], streamCount - 1, computed);
                     } else if constexpr (std::is_same_v<T, f32>) {
                         Vec4f computed;
                         std::memcpy(&computed, output - vertStride, sizeof(T) * 2);
-                        WriteFloatDeltas<2>(reinterpret_cast<u32*>(output), &inputStreams[1], streamsRemaining - 1, computed);
+                        WriteFloatDeltas<2>(reinterpret_cast<u32*>(output), &inputStreams[1], streamCount - 1, computed);
                     } else {
                         static_assert(false, "you shouldn't be here");
                     }
@@ -1977,7 +1984,7 @@ void DecodeTriangleTexCoordsFloat(VertexStreamContext& ctx, s32 vertexCount [[ma
 }
 
 template <size_t BitSize, bool UseTable>
-void DecodeFixedDistance(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups, u8* (&inputStreams)[6], s32 streamsRemaining [[maybe_unused]]) {
+void DecodeFixedDistance(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(BitSize == 8 || BitSize == 10 || BitSize == 16, "Invalid bit size");
     
     u8* valueStream = inputStreams[0];
@@ -2124,8 +2131,8 @@ DecodeAttributeFunc sAttributeDecodeFunctions[0x71] = {
     detail::DecodeInternalDeltas<10, 3, true>, detail::DecodeInternalDeltas<16, 2, true>, detail::DecodeInternalDeltas<16, 3, true>,
     detail::DecodeInternalDeltas<16, 4, true>,
     
-    detail::DecodeRaw<2, 1>, detail::DecodeRaw<8, 1>, detail::DecodeRaw<8, 2 /* or 16, 1 */>, detail::DecodeRaw<8, 3>, detail::DecodeRaw<8, 4 /* or 16, 2 or 32, 1 */>,
-    detail::DecodeRaw<16, 3>, detail::DecodeRaw<16, 4 /* or 32, 2 */>, detail::DecodeRaw<32, 3>, detail::DecodeRaw<32, 4>, detail::DecodeRaw<10, 3>,
+    detail::DecodeRaw<2, 1, false>, detail::DecodeRaw<8, 1, false>, detail::DecodeRaw<8, 2 /* or 16, 1 */, false>, detail::DecodeRaw<8, 3, false>, detail::DecodeRaw<8, 4 /* or 16, 2 or 32, 1 */, false>,
+    detail::DecodeRaw<16, 3, false>, detail::DecodeRaw<16, 4 /* or 32, 2 */, false>, detail::DecodeRaw<32, 3, false>, detail::DecodeRaw<32, 4, false>, detail::DecodeRaw<10, 3, false>,
 
     detail::DecodeRawCustomSize<u8, u32, false>, detail::DecodeRawCustomSize<u16, u32, false>,
     detail::DecodeRawCustomSize<u8, u64, false>, detail::DecodeRawCustomSize<u16, u64, false>,
@@ -2174,7 +2181,7 @@ DecodeAttributeFunc sAttributeDecodeFunctions[0x71] = {
 };
 
 // this just copies old data, nothing too fancy
-void DecodeBackrefs(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups) {
+void DecodeBackrefs(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups) {
     const u32 stride = ctx.GetStride();
     const u32 compSize = ctx.GetComponentSize();
     const u32 attrShift = ctx.GetBitOffset();

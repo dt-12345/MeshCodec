@@ -14,26 +14,26 @@ namespace mc {
 namespace detail {
 
 template <typename T>
-static constexpr T Extract(T value, u32 offset, u32 nbits) {
+ALWAYS_INLINE static constexpr T Extract(T value, u32 offset, u32 nbits) {
     const T mask = (T(1) << nbits) - 1;
     return value >> offset & mask;
 }
 
 // mask out nbits at an offset in value
 template <typename T>
-static constexpr T Mask(T value, u32 offset, u32 nbits) {
+ALWAYS_INLINE static constexpr T Mask(T value, u32 offset, u32 nbits) {
     return Extract(value, offset, nbits) << offset;
 }
 
 template <typename T>
-static constexpr T Insert(T value, u32 offset, u32 nbits) {
+ALWAYS_INLINE static constexpr T Insert(T value, u32 offset, u32 nbits) {
     const T mask = (T(1) << nbits) - 1;
     return (value & mask) << offset;
 }
 
 // value should already be at the correct bit offset
 template <typename T, bool PreserveExisting = true>
-static void SetComponent(T* out, T value, u32 offset, u32 nbits) {
+ALWAYS_INLINE static void SetComponent(T* out, T value, u32 offset, u32 nbits) {
     if constexpr (PreserveExisting) {
         const T copyMask = (T(2) << (nbits - 1)) - 1;        
         const T keepMask = ~(copyMask << offset);
@@ -45,14 +45,14 @@ static void SetComponent(T* out, T value, u32 offset, u32 nbits) {
 
 // *src should already be at the correct bit offset
 template <typename T, bool PreserveExisting = true>
-static void SetComponent(T* out, const T* src, u32 offset, u32 nbits) {
+ALWAYS_INLINE static void SetComponent(T* out, const T* src, u32 offset, u32 nbits) {
     const T value = Mask(*src, offset, nbits);
     SetComponent<T, PreserveExisting>(out, value, offset, nbits);
 }
 
 // value will be shifted into the correct offset
 template <typename T, bool PreserveExisting = true>
-static void InsertComponent(T* out, T value, u32 offset, u32 nbits) {
+ALWAYS_INLINE static void InsertComponent(T* out, T value, u32 offset, u32 nbits) {
     if constexpr (PreserveExisting) {
         const T copyMask = (T(2) << (nbits - 1)) - 1;        
         const T keepMask = ~(copyMask << offset);
@@ -63,7 +63,7 @@ static void InsertComponent(T* out, T value, u32 offset, u32 nbits) {
 }
 
 template <size_t SIZE>
-static void CopyBackrefs(u8* out, u32 stride, const VertexDecodeGroup* groups, u32 numGroups) {
+ALWAYS_INLINE static void CopyBackrefs(u8* out, u32 stride, const VertexDecodeGroup* groups, u32 numGroups) {
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
         for (u32 j = 0; j < group.copyCount; ++j) {
@@ -74,7 +74,7 @@ static void CopyBackrefs(u8* out, u32 stride, const VertexDecodeGroup* groups, u
 }
 
 template <typename T, bool PreserveExisting = true>
-static void CopyMaskedBackrefs(u8* out, u32 stride, u32 offset, u32 nbits, const VertexDecodeGroup* groups, u32 numGroups) {
+ALWAYS_INLINE static void CopyMaskedBackrefs(u8* out, u32 stride, u32 offset, u32 nbits, const VertexDecodeGroup* groups, u32 numGroups) {
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
         for (u32 j = 0; j < group.copyCount; ++j) {
@@ -224,7 +224,7 @@ void DecodeRaw(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const
 }
 
 template <size_t ComponentCount, typename InputT, typename OutputT>
-void CopyComponents(OutputT* out, const OutputT* src, InputT*& in, u32 offset, u32 compSize) {
+ALWAYS_INLINE void CopyComponents(OutputT* out, const OutputT* src, InputT*& in, u32 offset, u32 compSize) {
     for (u32 i = 0; i < ComponentCount; ++i) {
         const OutputT value = Extract(*src, offset + compSize * i, compSize) + *in++;
         InsertComponent(out, value, offset + compSize * i, compSize);
@@ -232,7 +232,7 @@ void CopyComponents(OutputT* out, const OutputT* src, InputT*& in, u32 offset, u
 }
 
 template <size_t ComponentCount, typename InputT, typename OutputT>
-void InsertComponents(OutputT* out, InputT*& in, u32 offset, u32 compSize) {
+ALWAYS_INLINE void InsertComponents(OutputT* out, InputT*& in, u32 offset, u32 compSize) {
     for (u32 i = 0; i < ComponentCount; ++i) {
         InsertComponent(out, static_cast<OutputT>(*in++), offset + compSize * i, compSize);
     }
@@ -291,248 +291,158 @@ void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
     }
 }
 
-// negate = 0 => return value
-// negate = 1 => return -value
-template <typename T>
-static T Negate(T value, T negate) {
-    return (value ^ -negate) + negate;
-}
+struct Op1 {
+    template <typename T>
+    ALWAYS_INLINE static constexpr T invoke(T val, T op) {
+        return (val ^ -op) + op;
+    }
+};
 
-template <size_t BitSize>
-void DecodeXOR1(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
+struct Op2 {
+    template <typename T>
+    ALWAYS_INLINE static constexpr T invoke(T val, T op) {
+        return val ^ -op;
+    }
+};
+
+template <size_t BitSize, typename Op>
+void DecodeRawWithTransform(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(BitSize == 8 || BitSize == 10 || BitSize == 16, "Invalid bit size");
 
-    u8* valueStream = inputStreams[0];
-    u8* refBaseValueStream = inputStreams[1];
-    const u32 stride = ctx.attrFlags[ctx.attrIndex] >> 0x18;
-    u8* output = ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride);
+    using InputT = std::conditional_t<BitSize == 8, u8, u16>;
+    using OutputT = std::conditional_t<BitSize == 8, u8, std::conditional_t<BitSize == 16, u16, u32>>;
+
+    const u32 stride = ctx.GetStride();
+    const InputT* valueStream = reinterpret_cast<const InputT*>(inputStreams[0]);
+    const InputT* deltaStream = reinterpret_cast<const InputT*>(inputStreams[1]);
+    OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride);
     
     u32 tableIndex = 0;
-
-    for (; numGroups != 0; --numGroups) {
-        for (u32 i = groups->rawCount; i != 0; --i) {
-            if (u32 offset = ctx.vertexBufferTable[tableIndex++]) {
-                if constexpr (BitSize == 8) {
-                    // if 1 this negates the value, otherwise it does nothing
-                    // it doesn't look like the compiler generates this kind of code normally? ig they must've done it explicitly
-                    const u8 value0 = offset & 1;
-                    const u8 value1 = (offset >> 1) & 1;
-                    const u8 value2 = (offset >> 2) & 1;
-                    output[0] = *refBaseValueStream++ + ((output - (offset >> 3) * stride)[0] ^ -value0) + value0;
-                    output[1] = *refBaseValueStream++ + ((output - (offset >> 3) * stride)[1] ^ -value1) + value1;
-                    output[2] = *refBaseValueStream++ + ((output - (offset >> 3) * stride)[2] ^ -value2) + value2;
-                } else if constexpr (BitSize == 10) {
-                    const u32 value0 = offset & 1;
-                    const u32 value1 = (offset >> 1) & 1;
-                    const u32 value2 = (offset >> 2) & 1;
-                    const u32 value = *reinterpret_cast<u32*>((output - (offset >> 3) * stride));
-                    *reinterpret_cast<u32*>(output) = ((reinterpret_cast<u16*>(refBaseValueStream)[0] + (value ^ -value0) + value0) & 0x3ff) | 
-                                                      (((reinterpret_cast<u16*>(refBaseValueStream)[1] + ((value >> 10) ^ -value1) + value1) & 0x3ff) << 10) |
-                                                      (((reinterpret_cast<u16*>(refBaseValueStream)[2] + ((value >> 20) ^ -value2) + value2) & 0x3ff) << 20);
-                    refBaseValueStream += 3 * sizeof(u16);
-                } else if constexpr (BitSize == 16) {
-                    const u16 value0 = offset & 1;
-                    const u16 value1 = (offset >> 1) & 1;
-                    const u16 value2 = (offset >> 2) & 1;
-                    reinterpret_cast<u16*>(output)[0] = reinterpret_cast<u16*>(refBaseValueStream)[0] + (reinterpret_cast<u16*>(output - (offset >> 3) * stride)[0] ^ -value0) + value0;
-                    reinterpret_cast<u16*>(output)[1] = reinterpret_cast<u16*>(refBaseValueStream)[1] + (reinterpret_cast<u16*>(output - (offset >> 3) * stride)[1] ^ -value1) + value1;
-                    reinterpret_cast<u16*>(output)[2] = reinterpret_cast<u16*>(refBaseValueStream)[2] + (reinterpret_cast<u16*>(output - (offset >> 3) * stride)[2] ^ -value2) + value2;
-                    refBaseValueStream += 3 * sizeof(u16);
+    for (u32 i = 0; i < numGroups; ++i) {
+        const auto& group = groups[i];
+        for (u32 j = 0; j < group.rawCount; ++j) {
+            if (const u32 offset = ctx.vertexBufferTable[tableIndex++]) {
+                const auto src = PtrSub(output, (offset >> 3) * stride);
+                if constexpr (BitSize == 10) {
+                    OutputT value = 0;
+                    for (u32 k = 0; k < 3; ++k) {
+                        const OutputT orig = Extract(*src, k * BitSize, BitSize);
+                        value |= Insert(Op::template invoke<OutputT>(orig, offset >> k & 1) + *deltaStream++, k * BitSize, BitSize);
+                    }
+                    *output = value;
                 } else {
-                    static_assert(false, "you shouldn't be here");
+                    for (u32 k = 0; k < 3; ++k) {
+                        output[k] = Op::template invoke<OutputT>(src[k], offset >> k & 1) + *deltaStream++;
+                    }
                 }
             } else {
                 if constexpr (BitSize == 10) {
-                    *reinterpret_cast<u32*>(output) = reinterpret_cast<u16*>(valueStream)[0] | (reinterpret_cast<u16*>(valueStream)[1] << 10) | (static_cast<u32>(reinterpret_cast<u16*>(valueStream)[2]) << 20);
-                    valueStream += 3 * sizeof(u16);
+                    const OutputT x = *valueStream++;
+                    const OutputT y = *valueStream++;
+                    const OutputT z = *valueStream++;
+                    *output = Insert(x, 0, BitSize) | Insert(y, 10, BitSize) | Insert(z, 20, BitSize);
                 } else {
-                    std::memcpy(output, valueStream, (BitSize >> 3) * 3);
-                    valueStream += (BitSize >> 3) * 3;
+                    std::memcpy(output, valueStream, BitSize / 8 * 3);
+                    valueStream = PtrAdd(valueStream, BitSize / 8 * 3);
                 }
             }
-            output += stride;
+            output = PtrAdd(output, stride);
         }
-        for (u32 i = groups->copyCount; i != 0; --i) {
+        for (u32 j = 0; j < group.copyCount; ++j) {
+            const auto src = PtrSub(output, group.backRefOffset);
             if constexpr (BitSize == 10) {
-                *reinterpret_cast<u32*>(output) = *reinterpret_cast<u32*>(output - groups->backRefOffset) & 0x3fffffff;
+                *output = Extract(*src, 0, BitSize * 3);
             } else {
-                std::memcpy(output, output - groups->backRefOffset, (BitSize >> 3) * 3);
+                std::memcpy(output, src, BitSize / 8 * 3);
             }
-            output += stride;
+            output = PtrAdd(output, stride);
         }
-        tableIndex += groups->copyCount;
-        ++groups;
+        tableIndex += group.copyCount;
     }
 }
 
-template <size_t BitSize>
-void DecodeXOR2(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
-    static_assert(BitSize == 8 || BitSize == 10 || BitSize == 16, "Invalid bit size");
+struct WrapOp1 {
+    template <typename T>
+    ALWAYS_INLINE static constexpr T invoke1(T val) {
+        return val;
+    }
 
-    u8* valueStream = inputStreams[0];
-    u8* refBaseValueStream = inputStreams[1];
-    const u32 stride = ctx.attrFlags[ctx.attrIndex] >> 0x18;
-    u8* output = ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride);
-    
+    template <typename T>
+    ALWAYS_INLINE static constexpr T invoke2(T val) {
+        return val;
+    }
+};
+
+struct WrapOp2 {
+    template <typename T>
+    ALWAYS_INLINE static constexpr T invoke1(T val) {
+        return val * 2  - std::numeric_limits<T>::max();
+    }
+
+    template <typename T>
+    ALWAYS_INLINE static constexpr T invoke2(T val) {
+        constexpr T SIGN_MASK = T(1) << (sizeof(T) * 8 - 1);
+        return val >> 1 ^ SIGN_MASK;
+    }
+};
+
+template <typename Op, typename OutputT, typename InputT>
+ALWAYS_INLINE static constexpr void Apply2(OutputT* out, const OutputT* src, InputT*& in, u32 mask) {
+    using SignedOutputT = std::make_signed_t<OutputT>;
+    constexpr SignedOutputT MAX = std::numeric_limits<SignedOutputT>::max();
+    s32 v0 = Op1::template invoke<OutputT>(Op::invoke1(src[0]), mask & 1);
+    s32 v1 = Op1::template invoke<OutputT>(Op::invoke1(src[1]), mask >> 1 & 1);
+    if (mask >> 2 & 1) {
+        const s32 v = ((v0 >> 0x1f) + (v1 >> 0x1f)) - ((v0 >> 0x1f ^ v0) + (v1 >> 0x1f ^ v1));
+        v0 += (v0 < 0) ? -(MAX + v) : (MAX + v);
+        v1 += (v1 < 0) ? -(MAX + v) : (MAX + v);
+    }
+    out[0] = Op::invoke2(static_cast<OutputT>(v0)) + *in++;
+    out[1] = Op::invoke2(static_cast<OutputT>(v1)) + *in++;
+}
+
+template <size_t BitSize, typename Op>
+void DecodeRaw2WithTransform(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
+    static_assert(BitSize == 8 || BitSize == 16, "Invalid bit size");
+
+    using InputT = std::conditional_t<BitSize == 8, u8, u16>;
+    using OutputT = std::conditional_t<BitSize == 8, u8, u16>;
+
+    const u32 stride = ctx.GetStride();
+    const InputT* valueStream = reinterpret_cast<const InputT*>(inputStreams[0]);
+    const InputT* deltaStream = reinterpret_cast<const InputT*>(inputStreams[1]);
+    OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
+
     u32 tableIndex = 0;
-
-    for (; numGroups != 0; --numGroups) {
-        for (u32 i = groups->rawCount; i != 0; --i) {
-            if (u32 offset = ctx.vertexBufferTable[tableIndex++]) {
-                if constexpr (BitSize == 8) {
-                    const u8 value0 = offset & 1;
-                    const u8 value1 = (offset >> 1) & 1;
-                    const u8 value2 = (offset >> 2) & 1;
-                    output[0] = *refBaseValueStream++ + ((output - (offset >> 3) * stride)[0] ^ -value0);
-                    output[1] = *refBaseValueStream++ + ((output - (offset >> 3) * stride)[1] ^ -value1);
-                    output[2] = *refBaseValueStream++ + ((output - (offset >> 3) * stride)[2] ^ -value2);
-                } else if constexpr (BitSize == 10) {
-                    const u32 value0 = offset & 1;
-                    const u32 value1 = (offset >> 1) & 1;
-                    const u32 value2 = (offset >> 2) & 1;
-                    const u32 value = *reinterpret_cast<u32*>((output - (offset >> 3) * stride));
-                    *reinterpret_cast<u32*>(output) = ((reinterpret_cast<u16*>(refBaseValueStream)[0] + (value ^ -value0)) & 0x3ff) | 
-                                                      (((reinterpret_cast<u16*>(refBaseValueStream)[1] + ((value >> 10) ^ -value1)) & 0x3ff) << 10) |
-                                                      (((reinterpret_cast<u16*>(refBaseValueStream)[2] + ((value >> 20) ^ -value2)) & 0x3ff) << 20);
-                    refBaseValueStream += 3 * sizeof(u16);
-                } else if constexpr (BitSize == 16) {
-                    const u16 value0 = offset & 1;
-                    const u16 value1 = (offset >> 1) & 1;
-                    const u16 value2 = (offset >> 2) & 1;
-                    reinterpret_cast<u16*>(output)[0] = reinterpret_cast<u16*>(refBaseValueStream)[0] + (reinterpret_cast<u16*>(output - (offset >> 3) * stride)[0] ^ -value0);
-                    reinterpret_cast<u16*>(output)[1] = reinterpret_cast<u16*>(refBaseValueStream)[1] + (reinterpret_cast<u16*>(output - (offset >> 3) * stride)[1] ^ -value1);
-                    reinterpret_cast<u16*>(output)[2] = reinterpret_cast<u16*>(refBaseValueStream)[2] + (reinterpret_cast<u16*>(output - (offset >> 3) * stride)[2] ^ -value2);
-                    refBaseValueStream += 3 * sizeof(u16);
-                } else {
-                    static_assert(false, "you shouldn't be here");
-                }
+    for (u32 i = 0; i < numGroups; ++i) {
+        const auto& group = groups[i];
+        for (u32 j = 0; j < group.rawCount; ++j) {
+            if (const u32 offset = ctx.vertexBufferTable[tableIndex++]) {
+                const auto src = PtrSub(output, (offset >> 3) * stride);
+                Apply2<Op>(output, src, deltaStream, offset);
             } else {
                 if constexpr (BitSize == 10) {
-                    *reinterpret_cast<u32*>(output) = reinterpret_cast<u16*>(valueStream)[0] | (reinterpret_cast<u16*>(valueStream)[1] << 10) | (static_cast<u32>(reinterpret_cast<u16*>(valueStream)[2]) << 20);
-                    valueStream += 3 * sizeof(u16);
+                    const OutputT x = *valueStream++;
+                    const OutputT y = *valueStream++;
+                    const OutputT z = *valueStream++;
+                    *output = Insert(x, 0, BitSize) | Insert(y, 10, BitSize) | Insert(z, 20, BitSize);
                 } else {
-                    std::memcpy(output, valueStream, (BitSize >> 3) * 3);
-                    valueStream += (BitSize >> 3) * 3;
+                    std::memcpy(output, valueStream, BitSize / 8 * 3);
+                    valueStream = PtrAdd(valueStream, BitSize / 8 * 3);
                 }
             }
-            output += stride;
+            output = PtrAdd(output, stride);
         }
-        for (u32 i = groups->copyCount; i != 0; --i) {
+        for (u32 j = 0; j < group.copyCount; ++j) {
+            const auto src = PtrSub(output, group.backRefOffset);
             if constexpr (BitSize == 10) {
-                *reinterpret_cast<u32*>(output) = *reinterpret_cast<u32*>(output - groups->backRefOffset) & 0x3fffffff;
+                *output = Extract(*src, 0, BitSize * 3);
             } else {
-                std::memcpy(output, output - groups->backRefOffset, (BitSize >> 3) * 3);
+                std::memcpy(output, src, BitSize / 8 * 3);
             }
-            output += stride;
+            output = PtrAdd(output, stride);
         }
-        tableIndex += groups->copyCount;
-        ++groups;
-    }
-}
-
-template <size_t BitSize>
-void DecodeXOR3(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
-    static_assert(BitSize == 8 || BitSize == 16, "Invalid bit size");
-
-    u8* valueStream = inputStreams[0];
-    u8* refBaseValueStream = inputStreams[1];
-    const u32 stride = ctx.attrFlags[ctx.attrIndex] >> 0x18;
-    u8* output = ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride);
-
-    u32 tableIndex = 0;
-
-    for (; numGroups != 0; --numGroups) {
-        for (u32 i = groups->rawCount; i != 0; --i) {
-            if (u32 offset = ctx.vertexBufferTable[tableIndex++]) {
-                if constexpr (BitSize == 8) {
-                    s32 value0 = ((output - (offset >> 3) * stride)[0] ^ (offset & 1)) + (offset & 1);
-                    s32 value1 = ((output - (offset >> 3) * stride)[1] ^ ((offset >> 1) & 1)) + ((offset >> 1) & 1);
-                    if ((offset >> 2) & 1) {
-                        const s32 value = ((value0 >> 0x1f) + (value1 >> 0x1f)) - ((value0 >> 0x1f ^ value0) + (value1 >> 0x1f ^ value1));
-                        value0 += (value0 < 0) ? (-0x7f - value) : (0x7f + value);
-                        value1 += (value1 < 0) ? (-0x7f - value) : (0x7f + value);
-                    }
-                    output[0] = *refBaseValueStream++ + value0;
-                    output[1] = *refBaseValueStream++ + value1;
-                } else if constexpr (BitSize == 16) {
-                    s32 value0 = (reinterpret_cast<u16*>(output - (offset >> 3) * stride)[0] ^ (offset & 1)) + (offset & 1);
-                    s32 value1 = (reinterpret_cast<u16*>(output - (offset >> 3) * stride)[1] ^ ((offset >> 1) & 1)) + ((offset >> 1) & 1);
-                    if ((offset >> 2) & 1) {
-                        const s32 value = ((value0 >> 0x1f) + (value1 >> 0x1f)) - ((value0 >> 0x1f ^ value0) + (value1 >> 0x1f ^ value1));
-                        value0 += (value0 < 0) ? (-0x7fff - value) : (0x7fff + value);
-                        value1 += (value1 < 0) ? (-0x7fff - value) : (0x7fff + value);
-                    }
-                    reinterpret_cast<u16*>(output)[0] = reinterpret_cast<u16*>(refBaseValueStream)[0] + value0;
-                    reinterpret_cast<u16*>(output)[1] = reinterpret_cast<u16*>(refBaseValueStream)[1] + value1;
-                    refBaseValueStream += 2 * sizeof(u16);
-                } else {
-                    static_assert(false, "you shouldn't be here");
-                }
-            } else {
-                std::memcpy(output, valueStream, (BitSize >> 3) * 2);
-                valueStream += (BitSize >> 3) * 2;
-            }
-            output += stride;
-        }
-        for (u32 i = groups->copyCount; i != 0; --i) {
-            std::memcpy(output, output - groups->backRefOffset, (BitSize >> 3) * 2);
-            output += stride;
-        }
-        tableIndex += groups->copyCount;
-        ++groups;
-    }
-}
-
-template <size_t BitSize>
-void DecodeXOR4(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
-    static_assert(BitSize == 8 || BitSize == 16, "Invalid bit size");
-
-    u8* valueStream = inputStreams[0];
-    u8* refBaseValueStream = inputStreams[1];
-    const u32 stride = ctx.attrFlags[ctx.attrIndex] >> 0x18;
-    u8* output = ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride);
-    
-    u32 tableIndex = 0;
-
-    for (; numGroups != 0; --numGroups) {
-        for (u32 i = groups->rawCount; i != 0; --i) {
-            if (u32 offset = ctx.vertexBufferTable[tableIndex++]) {
-                if constexpr (BitSize == 8) {
-                    s32 value0 = (((output - (offset >> 3) * stride)[0] * 2 - 0xff) ^ (offset & 1)) + (offset & 1);
-                    s32 value1 = (((output - (offset >> 3) * stride)[1] * 2 - 0xff) ^ ((offset >> 1) & 1)) + ((offset >> 1) & 1);
-                    if ((offset >> 2) & 1) {
-                        s32 value = ((value0 >> 0x1f) + (value1 >> 0x1f)) - ((value0 >> 0x1f ^ value0) + (value1 >> 0x1f ^ value1));
-                        value0 += (value0 < 0) ? (-0x100 - value) : (0x100 + value);
-                        value1 += (value1 < 0) ? (-0x100 - value) : (0x100 + value);
-                    }
-                    output[0] = *refBaseValueStream++ + ((static_cast<u8>(value0) >> 1) ^ 0x80);
-                    output[1] = *refBaseValueStream++ + ((static_cast<u8>(value1) >> 1) ^ 0x80);
-                } else if constexpr (BitSize == 16) {
-                    s32 value0 = ((reinterpret_cast<u16*>(output - (offset >> 3) * stride)[0] * 2 - 0xffff) ^ (offset & 1)) + (offset & 1);
-                    s32 value1 = ((reinterpret_cast<u16*>(output - (offset >> 3) * stride)[1] * 2 - 0xffff) ^ ((offset >> 1) & 1)) + ((offset >> 1) & 1);
-                    if ((offset >> 2) & 1) {
-                        const s32 value = ((value0 >> 0x1f) + (value1 >> 0x1f)) - ((value0 >> 0x1f ^ value0) + (value1 >> 0x1f ^ value1));
-                        value0 += (value0 < 0) ? (-0x10000 - value) : (0x10000 + value);
-                        value1 += (value1 < 0) ? (-0x10000 - value) : (0x10000 + value);
-                    }
-                    reinterpret_cast<u16*>(output)[0] = reinterpret_cast<u16*>(refBaseValueStream)[0] + ((static_cast<u16>(value0) >> 1) ^ 0x8000);
-                    reinterpret_cast<u16*>(output)[1] = reinterpret_cast<u16*>(refBaseValueStream)[1] + ((static_cast<u16>(value1) >> 1) ^ 0x8000);
-                    refBaseValueStream += 2 * sizeof(u16);
-                } else {
-                    static_assert(false, "you shouldn't be here");
-                }
-            } else {
-                std::memcpy(output, valueStream, (BitSize >> 3) * 2);
-                valueStream += (BitSize >> 3) * 2;
-            }
-            output += stride;
-        }
-        for (u32 i = groups->copyCount; i != 0; --i) {
-            std::memcpy(output, output - groups->backRefOffset, (BitSize >> 3) * 2);
-            output += stride;
-        }
-        tableIndex += groups->copyCount;
-        ++groups;
+        tableIndex += group.copyCount;
     }
 }
 
@@ -2145,10 +2055,12 @@ DecodeAttributeFunc sAttributeDecodeFunctions[0x71] = {
     detail::DecodeRawCustomSize<u8, u32, true>, detail::DecodeRawCustomSize<u16, u32, true>,
     detail::DecodeRawCustomSize<u8, u64, true>, detail::DecodeRawCustomSize<u16, u64, true>,
 
-    detail::DecodeXOR1<8>, detail::DecodeXOR1<10>, detail::DecodeXOR1<16>,
-    detail::DecodeXOR2<8>, detail::DecodeXOR2<10>, detail::DecodeXOR2<16>, detail::DecodeXORCustomSize<true>,
-    detail::DecodeXOR3<8>, detail::DecodeXOR3<16>,
-    detail::DecodeXOR4<8>, detail::DecodeXOR4<16>, detail::DecodeXORCustomSize<false>,
+    detail::DecodeRawWithTransform<8, detail::Op1>, detail::DecodeRawWithTransform<10, detail::Op1>, detail::DecodeRawWithTransform<16, detail::Op1>,
+    detail::DecodeRawWithTransform<8, detail::Op2>, detail::DecodeRawWithTransform<10, detail::Op2>, detail::DecodeRawWithTransform<16, detail::Op2>,
+    detail::DecodeXORCustomSize<true>,
+    detail::DecodeRaw2WithTransform<8, detail::WrapOp1>, detail::DecodeRaw2WithTransform<16, detail::WrapOp1>,
+    detail::DecodeRaw2WithTransform<8, detail::WrapOp2>, detail::DecodeRaw2WithTransform<16, detail::WrapOp2>,
+    detail::DecodeXORCustomSize<false>,
     detail::DecodeXOR5<16>, detail::DecodeXOR5<32>,
 
     detail::DecodeDeltas<2, 1, false>, detail::DecodeDeltas<8, 1, false>, detail::DecodeDeltas<8, 2, false>, detail::DecodeDeltas<8, 3, false>,

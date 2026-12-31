@@ -79,7 +79,15 @@ T PtrSub(T ptr, uintptr_t offset) {
 #elif defined(__GNUC__)
     #define UNREACHABLE_DEFAULT_CASE __builtin_unreachable();
 #else
-    static_assert(false, "Unsupported compiler");
+    #define UNREACHABLE_DEFAULT_CASE
+#endif
+
+#ifdef _MSC_VER
+    #define ALWAYS_INLINE [[msvc::forceinline]] inline
+#elif defined(__GNUC__)
+    #define ALWAYS_INLINE [[gnu::always_inline]] inline
+#else
+    #define ALWAYS_INLINE
 #endif
 
 } // namespace mc

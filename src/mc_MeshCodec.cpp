@@ -162,11 +162,11 @@ void MeshCodec::Decompress(DecompContext& ctx) {
 
             mVertexStreamContext.vertexOutputSize = outputOffset - mVertexStreamContext.totalVertexOutputSize;
             mVertexStreamContext.totalVertexOutputSize = outputOffset;
-            u32 unk = mVertexStreamContext.maxAttrBitSize < 0x60 ? 15 : 14;
-            mMaxVertexCopyCount = 1 << unk;
+            const u32 maxVerticesPerBlockLog2 = mVertexStreamContext.maxAttrBitSize < 0x60 ? 15 : 14;
+            mMaxVertexCopyCount = 1 << maxVerticesPerBlockLog2;
             mVerticesProcessed = 0;
             mNumVertices = vertexCount;
-            mIndexBlockCountForUnencoded = (vertexCount + ~(-1 << unk)) >> unk; // should just be 1? idk what this is for
+            mIndexBlockCountForUnencoded = (vertexCount + (1 << maxVerticesPerBlockLog2) - 1) >> maxVerticesPerBlockLog2;
             
             if (rawAttrs) {
                 mRemainingVertexSize = mVertexStreamContext.vertexOutputSize;

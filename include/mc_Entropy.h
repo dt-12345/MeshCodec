@@ -7,7 +7,7 @@
 
 namespace mc {
 
-enum class ByteStreamEncoding : u32 {
+enum class EntropyEncoding : u32 {
     FSE,
     Huffman,
     RLE,
@@ -51,7 +51,7 @@ struct HuffmanTable {
 };
 
 struct alignas(0x40) DecodingContext {
-    ByteStreamEncoding encoding;
+    EntropyEncoding encoding;
     u32 maxIndexBitSize;
     u32 repeatEncodingValue;
     FSEDecodingContext fseCtx;

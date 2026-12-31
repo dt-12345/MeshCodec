@@ -419,16 +419,16 @@ void GenDecodingTable(DecodingContext* decodeCtx, DecompContext& decompCtx) {
             }
         }
         decodeCtx->repeatEncodingValue = repeatValue;
-        decodeCtx->encoding = ByteStreamEncoding::RLE;
+        decodeCtx->encoding = EntropyEncoding::RLE;
         return;
     } else {
         valueCount = value + 1;
     }
 
-    decodeCtx->encoding = static_cast<ByteStreamEncoding>(decompCtx.bitStream0.ReadBackwards(1));
+    decodeCtx->encoding = static_cast<EntropyEncoding>(decompCtx.bitStream0.ReadBackwards(1));
     decodeCtx->maxIndexBitSize = decompCtx.bitStream0.ReadBackwards(4);
 
-    if (decodeCtx->encoding == ByteStreamEncoding::FSE) {
+    if (decodeCtx->encoding == EntropyEncoding::FSE) {
         GenFSETable(&decodeCtx->fseTable, valueCount, decodeCtx->maxIndexBitSize, decompCtx);
     } else {
         GenHuffmanTable(&decodeCtx->frequencyTable, decompCtx, valueCount, decodeCtx->maxIndexBitSize);
@@ -552,7 +552,7 @@ static void DecodeRLE(T* dst, u32 value, u32 count, u32 stride) {
 template <typename T>
 void DecodeTable(T* dst, u32 stride, u32 count, DecodingContext* decodeCtx, BufferView& view, DecompContext& decompCtx) {
     switch (decodeCtx->encoding) {
-        case ByteStreamEncoding::FSE: {
+        case EntropyEncoding::FSE: {
             DecodeInfo<T> info;
             info.totalSize = stride * count;
             info.output = dst;
@@ -561,10 +561,10 @@ void DecodeTable(T* dst, u32 stride, u32 count, DecodingContext* decodeCtx, Buff
             DecodeFSE(decodeCtx->fseCtx, info, view, &decodeCtx->fseTable, decodeCtx->maxIndexBitSize);
             break;
         }
-        case ByteStreamEncoding::Huffman:
+        case EntropyEncoding::Huffman:
             DecodeHuffman(dst, stride, count, decompCtx, &decodeCtx->frequencyTable, decodeCtx->maxIndexBitSize);
             break;
-        case ByteStreamEncoding::RLE:
+        case EntropyEncoding::RLE:
             DecodeRLE(dst, decodeCtx->repeatEncodingValue, count, stride);
             break;
         default:

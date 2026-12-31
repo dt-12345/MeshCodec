@@ -27,6 +27,10 @@ struct VertexStreamContext {
     u32 vertexBufferFlags[15];
     u8 localAttrOffsets[15];
 
+    u32 GetOffset() const {
+        return attrOffsets[attrIndex];
+    }
+
     u32 GetStride() const {
         return attrFlags[attrIndex] >> 0x18 & 0xff;
     }

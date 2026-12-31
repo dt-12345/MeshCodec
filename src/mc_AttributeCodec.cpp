@@ -12,21 +12,34 @@ namespace mc {
 
 namespace detail {
 
+template <typename T>
+static constexpr T BitfieldExtract(T value, u32 offset, u32 nbits) {
+    const T mask = (T(1) << nbits) - 1;
+    return value >> offset & mask;
+}
+
 // mask out nbits at an offset in value
 template <typename T>
 static constexpr T BitfieldMask(T value, u32 offset, u32 nbits) {
-    const T mask = (T(1) << nbits) - 1;
-    return (value >> offset & mask) << offset;
+    return BitfieldExtract(value, offset, nbits) << offset;
 }
 
-template <typename T>
+static constexpr u32 Make101010(u32 x, u32 y, u32 z) {
+    return x | (y << 10) | (z << 20);
+}
+
+template <typename T, bool PreserveExisting = true>
 static void CopyAttribute(T* out, u32 refOffset, u32 offset, u32 nbits) {
     const T* src = reinterpret_cast<const T*>(reinterpret_cast<uintptr_t>(out) - refOffset);
     const T value = BitfieldMask(*src, offset, nbits);
 
-    const T copyMask = (T(2) << (nbits - 1)) - 1;
-    const T keepMask = ~(copyMask << offset);
-    *out = value | (*out & keepMask);
+    if constexpr (PreserveExisting) {
+        const T copyMask = (T(2) << (nbits - 1)) - 1;        
+        const T keepMask = ~(copyMask << offset);
+        *out = value | (*out & keepMask);
+    } else {
+        *out = value;
+    }
 }
 
 template <size_t SIZE>
@@ -40,12 +53,12 @@ static void CopyBackrefs(u8* out, u32 stride, VertexDecodeGroup* groups, u32 num
     }
 }
 
-template <typename T>
+template <typename T, bool PreserveExisting = true>
 static void CopyMaskedBackrefs(u8* out, u32 stride, u32 offset, u32 nbits, VertexDecodeGroup* groups, u32 numGroups) {
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
         for (u32 j = group.copyCount; j > 0; --j) {
-            CopyAttribute(reinterpret_cast<T*>(out), group.backRefOffset, offset, nbits);
+            CopyAttribute<T, PreserveExisting>(reinterpret_cast<T*>(out), group.backRefOffset, offset, nbits);
             out += stride;
         }
     }
@@ -2362,18 +2375,16 @@ DecodeAttributeFunc sAttributeDecodeFunctions[0x71] = {
 
 // this just copies old data, nothing too fancy
 void DecodeBackrefs(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], VertexDecodeGroup* groups, u32 numGroups) {
-    #define MASK(VALUE, SHIFT, MASK) ((((VALUE) >> (SHIFT)) & (MASK)) << (SHIFT))
-
     const u32 stride = ctx.GetStride();
     const u32 compSize = ctx.GetComponentSize();
     const u32 attrShift = ctx.GetBitOffset();
     const u32 compCount = ctx.GetComponentCount();
-    u8* output = ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride);
+    u8* output = ctx.outputBuffer + (ctx.GetOffset() + ctx.baseVertexIndex * stride);
 
     if (compSize & 7 || attrShift) { // components don't fit into byte boundaries
         if (attrShift == 0 && compSize == 10) {
             // note: nintendo does not preserve the top 2 bits here, I don't think it should make a difference though
-            detail::CopyMaskedBackrefs<u32>(output, stride, 0, 30, groups, numGroups);
+            detail::CopyMaskedBackrefs<u32, false>(output, stride, 0, 30, groups, numGroups);
         } else if (attrShift == 0x1e && compSize == 2) {
             detail::CopyMaskedBackrefs<u32>(output, stride, 0x1e, 2, groups, numGroups);
         } else {
@@ -2419,8 +2430,6 @@ void DecodeBackrefs(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], 
                 UNREACHABLE_DEFAULT_CASE
         }
     }
-    
-    #undef MASK
 }
 
 } // namespace mc

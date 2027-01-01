@@ -4,7 +4,7 @@
 namespace mc {
 
 u32 DecompressMesh(void* dst, size_t dstSize [[maybe_unused]], const void* src, size_t srcSize, void* workBuffer) {
-    const ResMeshHeader* header = reinterpret_cast<const ResMeshHeader*>(src);
+    const ResMeshHeader* header = static_cast<const ResMeshHeader*>(src);
 
     StreamContext indexContext{
         .stream = static_cast<u8*>(dst),

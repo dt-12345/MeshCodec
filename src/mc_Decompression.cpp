@@ -149,8 +149,9 @@ s32 Decompressor::DecompressFrame(const void* data, size_t size) {
 
     mCodec->Decompress(ctx);
 
-    if (mFrameEndOffset + mStreamOffset != 0)
+    if (mFrameEndOffset + mStreamOffset != 0) {
         return mFrameEndOffset + mStreamOffset;
+    }
     
     SetFPUState(mPreviousFPUState);
 

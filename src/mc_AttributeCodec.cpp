@@ -196,7 +196,7 @@ void DecodeRaw(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const
                 }
             } else {
                 if constexpr (BitSize == 2) {
-                    InsertComponent(output, static_cast<u32>(*valueStream++), 30, BitSize);
+                    InsertComponent(output, static_cast<OutputT>(*valueStream++), 30, BitSize);
                 } else if constexpr (BitSize == 10) {
                     const OutputT x = *valueStream++;
                     const OutputT y = *valueStream++;
@@ -556,147 +556,80 @@ void DecodeDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], co
     static_assert((BitSize == 2 && ComponentCount == 1) || BitSize == 8 || (BitSize == 10 && ComponentCount == 3) || BitSize == 16, "Invalid bit size");
     static_assert(ComponentCount > 0 && ComponentCount < 5, "Invalid component count");
     
-    u8* valueStream = inputStreams[0];
-    const u32 stride = ctx.attrFlags[ctx.attrIndex] >> 0x18;
-    u8* output = ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride);
+    using InputT = std::conditional_t<BitSize == 2 || BitSize == 8, u8, std::conditional_t<BitSize == 10 || BitSize == 16, u16, u32>>;
+    using OutputT = std::conditional_t<BitSize == 8, u8, std::conditional_t<BitSize == 16, u16, u32>>;
 
-    if constexpr (UseTable) {
-        u8* refBaseValueStream = inputStreams[1];
-        u32 tableIndex = 0;
-        for (; numGroups != 0; --numGroups) {
-            for (u32 i = groups->rawCount; i != 0; --i) {
-                if (u32 offset = ctx.vertexBufferTable[tableIndex]) {
-                    if constexpr (BitSize == 2) {
-                        *reinterpret_cast<u32*>(output) = ((*refBaseValueStream++ * 0x40000000 + *reinterpret_cast<u32*>(output - (offset >> 3) * stride)) & 0xc0000000) | (*reinterpret_cast<u32*>(output) & 0x3fffffff);
-                    } else if constexpr (BitSize == 8) {
-                        for (u32 j = 0; j < ComponentCount; ++j) {
-                            output[j] = (output - (offset >> 3) * stride)[j] + *refBaseValueStream++;
-                        }
-                    } else if constexpr (BitSize == 10) {
-                        const u32 value = *reinterpret_cast<u32*>(output - (offset >> 3) * stride);
-                        *reinterpret_cast<u32*>(output) = ((reinterpret_cast<u16*>(refBaseValueStream)[0] + value) & 0x3ff) |
-                                                          ((reinterpret_cast<u16*>(refBaseValueStream)[1] * 0x400 + value) & 0xffc00) |
-                                                          ((static_cast<u32>(reinterpret_cast<u16*>(refBaseValueStream)[2]) * 0x100000 + value) & 0x3ff00000);
-                        refBaseValueStream += 3 * sizeof(u16);
-                    } else if constexpr (BitSize == 16) {
-                        for (u32 j = 0; j < ComponentCount; ++j) {
-                            reinterpret_cast<u16*>(output)[j] = reinterpret_cast<u16*>(output - (offset >> 3) * stride)[j] + *reinterpret_cast<u16*>(refBaseValueStream);
-                            refBaseValueStream += sizeof(u16);
-                        }
-                    } else if constexpr (BitSize == 32) {
-                        for (u32 j = 0; j < ComponentCount; ++j) {
-                            reinterpret_cast<u32*>(output)[j] = reinterpret_cast<u32*>(output - (offset >> 3) * stride)[j] + *reinterpret_cast<u32*>(refBaseValueStream);
-                            refBaseValueStream += sizeof(u32);
-                        }
-                    }
-                } else {
-                    if (tableIndex == 0) {
-                        if constexpr (BitSize == 2) {
-                            *reinterpret_cast<u32*>(output) = (*reinterpret_cast<u32*>(output) & 0x3fffffff) | (*valueStream++ << 0x1e);
-                        } else if constexpr (BitSize == 10) {
-                            *reinterpret_cast<u32*>(output) = reinterpret_cast<u16*>(valueStream)[0] | (reinterpret_cast<u16*>(valueStream)[1] << 10) | (static_cast<u32>(reinterpret_cast<u16*>(valueStream)[2]) << 20);
-                            valueStream += 3 * sizeof(u16);
-                        } else {
-                            std::memcpy(output, valueStream, (BitSize >> 3) * ComponentCount);
-                            valueStream += (BitSize >> 3) * ComponentCount;
-                        }
-                    } else {
-                        if constexpr (BitSize == 2) {
-                            *reinterpret_cast<u32*>(output) = ((*valueStream++ * 0x40000000 + *reinterpret_cast<u32*>(output - stride)) & 0xc0000000) | (*reinterpret_cast<u32*>(output) & 0x3fffffff);
-                        } else if constexpr (BitSize == 8) {
-                            for (u32 j = 0; j < ComponentCount; ++j) {
-                                output[j] = (output - stride)[j] + *valueStream++;
-                            }
-                        } else if constexpr (BitSize == 10) {
-                            const u32 value = *reinterpret_cast<u32*>(output - stride);
-                            *reinterpret_cast<u32*>(output) = ((reinterpret_cast<u16*>(valueStream)[0] + value) & 0x3ff) |
-                                                              ((reinterpret_cast<u16*>(valueStream)[1] * 0x400 + value) & 0xffc00) |
-                                                              ((static_cast<u32>(reinterpret_cast<u16*>(valueStream)[2]) * 0x100000 + value) & 0x3ff00000);
-                            valueStream += 3 * sizeof(u16);
-                        } else if constexpr (BitSize == 16) {
-                            for (u32 j = 0; j < ComponentCount; ++j) {
-                                reinterpret_cast<u16*>(output)[j] = reinterpret_cast<u16*>(output - stride)[j] + *reinterpret_cast<u16*>(valueStream);
-                                valueStream += sizeof(u16);
-                            }
-                        } else if constexpr (BitSize == 32) {
-                            for (u32 j = 0; j < ComponentCount; ++j) {
-                                reinterpret_cast<u32*>(output)[j] = reinterpret_cast<u32*>(output - stride)[j] + *reinterpret_cast<u32*>(valueStream);
-                                valueStream += sizeof(u32);
-                            }
-                        }
-                    }
-                }
-                output += stride;
-                ++tableIndex;
+    const u32 stride = ctx.GetStride();
+    const InputT* valueStream = reinterpret_cast<const InputT*>(inputStreams[0]);
+    const InputT* deltaStream = reinterpret_cast<const InputT*>(inputStreams[1]);
+    OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
+
+    u32 tableIndex = 0;
+    for (u32 i = 0; i < numGroups; ++i) {
+        const auto& group = groups[i];
+        for (u32 j = 0; j < group.rawCount; ++j) {
+            u32 offset = 0;
+            if constexpr (UseTable) {
+                offset = ctx.vertexBufferTable[tableIndex]; // no increment here, we increment below
             }
-            for (u32 i = groups->copyCount; i != 0; --i) {
+            if (offset) {
+                const auto src = PtrSub(output, (offset >> 3) * stride);
                 if constexpr (BitSize == 2) {
-                    *reinterpret_cast<u32*>(output) = (*reinterpret_cast<u32*>(output - groups->backRefOffset) & 0xc0000000) | (*reinterpret_cast<u32*>(output) & 0x3fffffff);
+                    InsertComponent(output, Extract(*src, 30, BitSize) + *deltaStream++, 30, BitSize);
                 } else if constexpr (BitSize == 10) {
-                    *reinterpret_cast<u32*>(output) = *reinterpret_cast<u32*>(output - groups->backRefOffset) & 0x3fffffff;
-                } else {
-                    std::memcpy(output, output - groups->backRefOffset, (BitSize >> 3) * ComponentCount);
-                }
-                output += stride;
-            }
-            tableIndex += groups->copyCount;
-            ++groups;
-        }
-    } else {
-        u32 tableIndex = 0; // this is just used to check if it's the first vertex or not
-        for (; numGroups != 0; --numGroups) {
-            for (u32 i = groups->rawCount; i != 0; --i) {
-                if (tableIndex == 0) {
-                    if constexpr (BitSize == 2) {
-                        *reinterpret_cast<u32*>(output) = (*reinterpret_cast<u32*>(output) & 0x3fffffff) | (*valueStream++ << 0x1e);
-                    } else if constexpr (BitSize == 10) {
-                        *reinterpret_cast<u32*>(output) = reinterpret_cast<u16*>(valueStream)[0] | (reinterpret_cast<u16*>(valueStream)[1] << 10) | (static_cast<u32>(reinterpret_cast<u16*>(valueStream)[2]) << 20);
-                        valueStream += 3 * sizeof(u16);
-                    } else {
-                        std::memcpy(output, valueStream, (BitSize >> 3) * ComponentCount);
-                        valueStream += (BitSize >> 3) * ComponentCount;
+                    OutputT value = 0;
+                    for (u32 k = 0; k < ComponentCount; ++k) {
+                        value |= Insert(Extract(*src, k * BitSize, BitSize) + *deltaStream++, k * BitSize, BitSize);
                     }
+                    *output = value;
                 } else {
-                    if constexpr (BitSize == 2) {
-                        *reinterpret_cast<u32*>(output) = ((*valueStream++ * 0x40000000 + *reinterpret_cast<u32*>(output - stride)) & 0xc0000000) | (*reinterpret_cast<u32*>(output) & 0x3fffffff);
-                    } else if constexpr (BitSize == 8) {
-                        for (u32 j = 0; j < ComponentCount; ++j) {
-                            output[j] = (output - stride)[j] + *valueStream++;
-                        }
-                    } else if constexpr (BitSize == 10) {
-                        const u32 value = *reinterpret_cast<u32*>(output - stride);
-                        *reinterpret_cast<u32*>(output) = ((reinterpret_cast<u16*>(valueStream)[0] + value) & 0x3ff) |
-                                                          ((reinterpret_cast<u16*>(valueStream)[1] * 0x400 + value) & 0xffc00) |
-                                                          ((static_cast<u32>(reinterpret_cast<u16*>(valueStream)[2]) * 0x100000 + value) & 0x3ff00000);
-                        valueStream += 3 * sizeof(u16);
-                    } else if constexpr (BitSize == 16) {
-                        for (u32 j = 0; j < ComponentCount; ++j) {
-                            reinterpret_cast<u16*>(output)[j] = reinterpret_cast<u16*>(output - stride)[j] + *reinterpret_cast<u16*>(valueStream);
-                            valueStream += sizeof(u16);
-                        }
-                    } else if constexpr (BitSize == 32) {
-                        for (u32 j = 0; j < ComponentCount; ++j) {
-                            reinterpret_cast<u32*>(output)[j] = reinterpret_cast<u32*>(output - stride)[j] + *reinterpret_cast<u32*>(valueStream);
-                            valueStream += sizeof(u32);
-                        }
+                    for (u32 k = 0; k < ComponentCount; ++k) {
+                        output[k] = src[k] + *deltaStream++;
                     }
                 }
-                output += stride;
-                ++tableIndex;
-            }
-            for (u32 i = groups->copyCount; i != 0; --i) {
+            } else if (tableIndex == 0) {
                 if constexpr (BitSize == 2) {
-                    *reinterpret_cast<u32*>(output) = (*reinterpret_cast<u32*>(output - groups->backRefOffset) & 0xc0000000) | (*reinterpret_cast<u32*>(output) & 0x3fffffff);
+                    InsertComponent(output, static_cast<OutputT>(*valueStream++), 30, BitSize);
                 } else if constexpr (BitSize == 10) {
-                    *reinterpret_cast<u32*>(output) = *reinterpret_cast<u32*>(output - groups->backRefOffset) & 0x3fffffff;
+                    const OutputT x = *valueStream++;
+                    const OutputT y = *valueStream++;
+                    const OutputT z = *valueStream++;
+                    *output = Insert(x, 0, BitSize) | Insert(y, 10, BitSize) | Insert(z, 20, BitSize);
                 } else {
-                    std::memcpy(output, output - groups->backRefOffset, (BitSize >> 3) * ComponentCount);
+                    std::memcpy(output, valueStream, BitSize / 8 * ComponentCount);
+                    valueStream = PtrAdd(valueStream, BitSize / 8 * ComponentCount);
                 }
-                output += stride;
+            } else {
+                const auto src = PtrSub(output, stride);
+                if constexpr (BitSize == 2) {
+                    InsertComponent(output, Extract(*src, 30, BitSize) + *valueStream++, 30, BitSize);
+                } else if constexpr (BitSize == 10) {
+                    OutputT value = 0;
+                    for (u32 k = 0; k < ComponentCount; ++k) {
+                        value |= Insert(Extract(*src, k * BitSize, BitSize) + *valueStream++, k * BitSize, BitSize);
+                    }
+                    *output = value;
+                } else {
+                    for (u32 k = 0; k < ComponentCount; ++k) {
+                        output[k] = src[k] + *valueStream++;
+                    }
+                }
             }
-            tableIndex += groups->copyCount;
-            ++groups;
+            ++tableIndex;
+            output = PtrAdd(output, stride);
         }
+        for (u32 j = 0; j < group.copyCount; ++j) {
+            const auto src = PtrSub(output, group.backRefOffset);
+            if constexpr (BitSize == 2) {
+                SetComponent<OutputT, true>(output, src, 30, BitSize);
+            } else if constexpr (BitSize == 10) {
+                SetComponent<OutputT, false>(output, src, 0, BitSize * ComponentCount);
+            } else {
+                std::memcpy(output, src, BitSize / 8 * ComponentCount);
+            }
+            output = PtrAdd(output, stride);
+        }
+        tableIndex += group.copyCount;
     }
 }
 

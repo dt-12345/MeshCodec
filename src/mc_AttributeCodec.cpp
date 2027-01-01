@@ -429,7 +429,7 @@ ALWAYS_INLINE static constexpr std::pair<s32, s32> WrapPlane(s32 u, s32 v, u32 n
 }
 
 template <typename Op, typename OutputT, typename InputT>
-ALWAYS_INLINE static constexpr void Apply2(OutputT* out, const OutputT* src, InputT*& in, u32 mask) {
+ALWAYS_INLINE static constexpr void CalcDeltaWithWrapping(OutputT* out, const OutputT* src, InputT*& in, u32 mask) {
     s32 u = NegateTwosComplement::template invoke<s32>(Op::invoke1(src[0]), mask & 1);
     s32 v = NegateTwosComplement::template invoke<s32>(Op::invoke1(src[1]), mask >> 1 & 1);
     if (mask >> 2 & 1) {
@@ -440,7 +440,7 @@ ALWAYS_INLINE static constexpr void Apply2(OutputT* out, const OutputT* src, Inp
 }
 
 template <typename OutputT, typename InputT>
-ALWAYS_INLINE static constexpr void Apply2(OutputT* out, const OutputT* src, InputT*& in, u32 mask, u32 offset, u32 nbits) {
+ALWAYS_INLINE static constexpr void CalcDeltaWithWrapping(OutputT* out, const OutputT* src, InputT*& in, u32 mask, u32 offset, u32 nbits) {
     s32 u = NegateTwosComplement::template invoke<s32>((Extract(*src, offset, nbits) - (1 << (nbits - 1))) * 2 + 1, mask & 1);
     s32 v = NegateTwosComplement::template invoke<s32>((Extract(*src, offset + nbits, nbits) - (1 << (nbits - 1))) * 2 + 1, mask >> 1 & 1);
     if (mask >> 2 & 1) {
@@ -452,7 +452,7 @@ ALWAYS_INLINE static constexpr void Apply2(OutputT* out, const OutputT* src, Inp
 }
 
 template <size_t BitSize, typename TransformOp>
-void DecodeRaw2WithTransform(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
+void DecodeRawWithTransformAndWrap(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(BitSize == 8 || BitSize == 16, "Invalid bit size");
 
     using InputT = std::conditional_t<BitSize == 8, s8, s16>;
@@ -469,7 +469,7 @@ void DecodeRaw2WithTransform(VertexStreamContext& ctx, s32 vertexCount [[maybe_u
         for (u32 j = 0; j < group.rawCount; ++j) {
             if (const u32 offset = ctx.vertexBufferTable[tableIndex++]) {
                 const auto src = PtrSub(output, (offset >> 3) * stride);
-                Apply2<TransformOp>(output, src, deltaStream, offset);
+                CalcDeltaWithWrapping<TransformOp>(output, src, deltaStream, offset);
             } else {
                 std::memcpy(output, valueStream, BitSize / 8 * 3);
                 valueStream = PtrAdd(valueStream, BitSize / 8 * 3);
@@ -515,7 +515,7 @@ void DecodeRawCustomSizeWithTransform(VertexStreamContext& ctx, s32 vertexCount 
                         compShift * compCount
                     );
                 } else {
-                    Apply2(output, src, refBaseValueStream, offset, attrShift, compShift);
+                    CalcDeltaWithWrapping(output, src, refBaseValueStream, offset, attrShift, compShift);
                 }
             } else {
                 if constexpr (IsType2) {
@@ -2044,8 +2044,8 @@ DecodeAttributeFunc sAttributeDecodeFunctions[0x71] = {
     detail::DecodeRawWithTransform<8, detail::NegateTwosComplement>, detail::DecodeRawWithTransform<10, detail::NegateTwosComplement>, detail::DecodeRawWithTransform<16, detail::NegateTwosComplement>,
     detail::DecodeRawWithTransform<8, detail::NegateOnesComplement>, detail::DecodeRawWithTransform<10, detail::NegateOnesComplement>, detail::DecodeRawWithTransform<16, detail::NegateOnesComplement>,
     detail::DecodeRawCustomSizeWithTransform<true>,
-    detail::DecodeRaw2WithTransform<8, detail::NullOp>, detail::DecodeRaw2WithTransform<16, detail::NullOp>,
-    detail::DecodeRaw2WithTransform<8, detail::ScaleOp>, detail::DecodeRaw2WithTransform<16, detail::ScaleOp>,
+    detail::DecodeRawWithTransformAndWrap<8, detail::NullOp>, detail::DecodeRawWithTransformAndWrap<16, detail::NullOp>,
+    detail::DecodeRawWithTransformAndWrap<8, detail::ScaleOp>, detail::DecodeRawWithTransformAndWrap<16, detail::ScaleOp>,
     detail::DecodeRawCustomSizeWithTransform<false>,
     detail::DecodeRawWithTransform<16, detail::NegateFloat>, detail::DecodeRawWithTransform<32, detail::NegateFloat>,
 

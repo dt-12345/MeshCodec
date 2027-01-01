@@ -693,331 +693,179 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
     }
 }
 
+template <typename T>
+ALWAYS_INLINE static constexpr T CalcFinalQuadPoint(T a, T b, T c) {
+    // returns the final point d in the quad such that the two diagonals are ab and cd
+    // or in other words, the two triangles are abc and abd
+    // guarantees a parallelogram (the point can be shifted by the decoding function afterwards)
+    return c + b - a;
+}
+
+template <typename T>
+ALWAYS_INLINE static constexpr T ExtractFinalQuadPoint(const T* src0, const T* src1, const T* src2, u32 offset, u32 nbits) {
+    return CalcFinalQuadPoint(Extract(*src0, offset, nbits), Extract(*src1, offset, nbits), Extract(*src2, offset, nbits));
+}
+
 template <size_t BitSize, bool UseBackRefDeltas>
-void DecodeTriangleDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
+void DecodeDeltasWithQuads(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(BitSize == 8 || BitSize == 10 || BitSize == 16, "Invalid bit size");
 
-    u8* deltaValues = inputStreams[0];
-    u8* trigDeltas = inputStreams[1];
-    const u32 stride = ctx.attrFlags[ctx.attrIndex] >> 0x18;
-    u8* output = ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride);
+    using InputT = std::conditional_t<BitSize == 8, u8, u16>;
+    using OutputT = std::conditional_t<BitSize == 8, u8, std::conditional_t<BitSize == 16, u16, u32>>;
+
+    const u32 stride = ctx.GetStride();
+    const InputT* valueStream = reinterpret_cast<const InputT*>(inputStreams[0]);
+    const InputT* trigDeltas = reinterpret_cast<const InputT*>(inputStreams[1]);
+    const InputT* deltaStream = reinterpret_cast<const InputT*>(inputStreams[2]);
+    OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
 
     u32 tableIndex = 0;
-    if constexpr (UseBackRefDeltas) {
-        u8* refBaseValueStream = inputStreams[2];
-        for (; numGroups != 0; --numGroups) {
-            for (u32 i = groups->rawCount; i != 0; --i) {
-                if (u32 offset = ctx.vertexBufferTable[tableIndex]) {
-                    if constexpr (BitSize == 8) {
-                        const u8 value0 = offset & 1;
-                        const u8 value1 = (offset >> 1) & 1;
-                        const u8 value2 = (offset >> 2) & 1;
-                        output[0] = *refBaseValueStream++ + ((output - (offset >> 3) * stride)[0] ^ -value0);
-                        output[1] = *refBaseValueStream++ + ((output - (offset >> 3) * stride)[1] ^ -value1);
-                        output[2] = *refBaseValueStream++ + ((output - (offset >> 3) * stride)[2] ^ -value2);
-                    } else if constexpr (BitSize == 10) {
-                        const u32 value0 = offset & 1;
-                        const u32 value1 = (offset >> 1) & 1;
-                        const u32 value2 = (offset >> 2) & 1;
-                        const u32 value = *reinterpret_cast<u32*>((output - (offset >> 3) * stride));
-                        *reinterpret_cast<u32*>(output) = ((reinterpret_cast<u16*>(refBaseValueStream)[0] + (value ^ -value0)) & 0x3ff) | 
-                                                          (((reinterpret_cast<u16*>(refBaseValueStream)[1] + ((value >> 10) ^ -value1)) & 0x3ff) << 10) |
-                                                          (((reinterpret_cast<u16*>(refBaseValueStream)[2] + ((value >> 20) ^ -value2)) & 0x3ff) << 20);
-                        refBaseValueStream += 3 * sizeof(u16);
-                    } else if constexpr (BitSize == 16) {
-                        const u16 value0 = offset & 1;
-                        const u16 value1 = (offset >> 1) & 1;
-                        const u16 value2 = (offset >> 2) & 1;
-                        reinterpret_cast<u16*>(output)[0] = reinterpret_cast<u16*>(refBaseValueStream)[0] + (reinterpret_cast<u16*>(output - (offset >> 3) * stride)[0] ^ -value0);
-                        reinterpret_cast<u16*>(output)[1] = reinterpret_cast<u16*>(refBaseValueStream)[1] + (reinterpret_cast<u16*>(output - (offset >> 3) * stride)[1] ^ -value1);
-                        reinterpret_cast<u16*>(output)[2] = reinterpret_cast<u16*>(refBaseValueStream)[2] + (reinterpret_cast<u16*>(output - (offset >> 3) * stride)[2] ^ -value2);
-                        refBaseValueStream += 3 * sizeof(u16);
-                    } else {
-                        static_assert(false, "you shouldn't be here");
-                    }
-                } else {
-                    const u64 value = ctx.indexBufferTable[tableIndex];
-                    if (value & 0x3fffff) {
-                        const u32 index0 = value & 0x3fffff;
-                        const u32 index1 = value >> 0x16 & 0x1fffff;
-                        const u32 index2 = value >> 0x2b;
-                        if constexpr (BitSize == 8) {
-                            for (u32 j = 0; j < 3; ++j) {
-                                output[j] = *trigDeltas++ + (output - index1 * stride)[j] + (output - index2 * stride)[j] - (output - index0 * stride)[j];
-                            }
-                        } else if constexpr (BitSize == 10) {
-                            const u32 v0 = *reinterpret_cast<u32*>(output - index0 * stride);
-                            const u32 v1 = *reinterpret_cast<u32*>(output - index1 * stride);
-                            const u32 v2 = *reinterpret_cast<u32*>(output - index2 * stride);
-                            const u16 value0 = (reinterpret_cast<u16*>(trigDeltas)[0] + (v1 & 0x3ff) + (v2 & 0x3ff) - (v0 & 0x3ff)) & 0x3ff;
-                            const u16 value1 = (reinterpret_cast<u16*>(trigDeltas)[1] + ((v1 >> 10) & 0x3ff) + ((v2 >> 10) & 0x3ff) - ((v0 >> 10) & 0x3ff)) & 0x3ff;
-                            const u16 value2 = (reinterpret_cast<u16*>(trigDeltas)[2] + ((v1 >> 20) & 0x3ff) + ((v2 >> 20) & 0x3ff) - ((v0 >> 20) & 0x3ff)) & 0x3ff;
-                            *reinterpret_cast<u32*>(output) = value0 | (value1 << 10) | (value2 << 20);
-                            trigDeltas += 3 * sizeof(u16);
-                        } else if constexpr (BitSize == 16) {
-                            for (u32 j = 0; j < 3; ++j) {
-                                reinterpret_cast<u16*>(output)[j] = *reinterpret_cast<u16*>(trigDeltas)
-                                                                    + reinterpret_cast<u16*>(output - index1 * stride)[j]
-                                                                    + reinterpret_cast<u16*>(output - index2 * stride)[j]
-                                                                    - reinterpret_cast<u16*>(output - index0 * stride)[j];
-                                trigDeltas += sizeof(u16);
-                            }
-                        } else {
-                            static_assert(false, "you shouldn't be here");
-                        }
-                    } else {
-                        if constexpr (BitSize == 8) {
-                            if (tableIndex == 0) {
-                                for (u32 j = 0; j < 3; ++j) {
-                                    output[j] = *deltaValues++;
-                                }
-                            } else {
-                                for (u32 j = 0; j < 3; ++j) {
-                                    output[j] = *deltaValues++ + (output - stride)[j];
-                                }
-                            }
-                        } else if constexpr (BitSize == 10) {
-                            if (tableIndex == 0) {
-                                const u16 value0 = reinterpret_cast<u16*>(deltaValues)[0];
-                                const u16 value1 = reinterpret_cast<u16*>(deltaValues)[1];
-                                const u16 value2 = reinterpret_cast<u16*>(deltaValues)[2];
-                                *reinterpret_cast<u32*>(output) = value0 | (value1 << 10) | (value2 << 20);
-                                deltaValues += 3 * sizeof(u16);
-                            } else {
-                                const u16 value0 = reinterpret_cast<u16*>(deltaValues)[0];
-                                const u16 value1 = reinterpret_cast<u16*>(deltaValues)[1];
-                                const u16 value2 = reinterpret_cast<u16*>(deltaValues)[2];
-                                const u32 base = *reinterpret_cast<u32*>(output - stride);
-                                *reinterpret_cast<u32*>(output) = (value0 + (base & 0x3ff)) | ((value1 + (base >> 10 & 0x3ff)) << 10) | ((value2 + (base >> 20 & 0x3ff)) << 20);
-                                deltaValues += 3 * sizeof(u16);
-                            }
-                        } else if constexpr (BitSize == 16) {
-                            if (tableIndex == 0) {
-                                for (u32 j = 0; j < 3; ++j) {
-                                    reinterpret_cast<u16*>(output)[j] = *reinterpret_cast<u16*>(deltaValues);
-                                    deltaValues += sizeof(u16);
-                                }
-                            } else {
-                                for (u32 j = 0; j < 3; ++j) {
-                                    reinterpret_cast<u16*>(output)[j] = *reinterpret_cast<u16*>(deltaValues) + reinterpret_cast<u16*>(output - stride)[j];
-                                    deltaValues += sizeof(u16);
-                                }
-                            }
-                        } else {
-                            static_assert(false, "you shouldn't be here");
-                        }
-                    }
-                }
-                output += stride;
-                ++tableIndex;
+    for (u32 i = 0; i < numGroups; ++i) {
+        const auto& group = groups[i];
+        for (u32 j = 0; j < group.rawCount; ++j) {
+            u32 offset = 0;
+            if constexpr (UseBackRefDeltas) {
+                offset = ctx.vertexBufferTable[tableIndex];
             }
-            for (u32 i = groups->copyCount; i != 0; --i) {
+            if (offset) {
+                const auto src = PtrSub(output, (offset >> 3) * stride);
                 if constexpr (BitSize == 10) {
-                    *reinterpret_cast<u32*>(output) = *reinterpret_cast<u32*>(output - groups->backRefOffset); // they copy the entire thing this time
-                } else {
-                    std::memcpy(output, output - groups->backRefOffset, (BitSize >> 3) * 3);
-                }
-                output += stride;
-            }
-            tableIndex += groups->copyCount;
-            ++groups;
-        }
-    } else {
-        for (; numGroups != 0; --numGroups) {
-            for (u32 i = groups->rawCount; i != 0; --i) {
-                const u64 value = ctx.indexBufferTable[tableIndex];
-                if (value & 0x3fffff) {
-                    const u32 index0 = value & 0x3fffff;
-                    const u32 index1 = value >> 0x16 & 0x1fffff;
-                    const u32 index2 = value >> 0x2b;
-                    if constexpr (BitSize == 8) {
-                        for (u32 j = 0; j < 3; ++j) {
-                            output[j] = *trigDeltas++ + (output - index1 * stride)[j] + (output - index2 * stride)[j] - (output - index0 * stride)[j];
-                        }
-                    } else if constexpr (BitSize == 10) {
-                        const u32 v0 = *reinterpret_cast<u32*>(output - index0 * stride);
-                        const u32 v1 = *reinterpret_cast<u32*>(output - index1 * stride);
-                        const u32 v2 = *reinterpret_cast<u32*>(output - index2 * stride);
-                        const u16 value0 = (reinterpret_cast<u16*>(trigDeltas)[0] + (v1 & 0x3ff) + (v2 & 0x3ff) - (v0 & 0x3ff)) & 0x3ff;
-                        const u16 value1 = (reinterpret_cast<u16*>(trigDeltas)[1] + ((v1 >> 10) & 0x3ff) + ((v2 >> 10) & 0x3ff) - ((v0 >> 10) & 0x3ff)) & 0x3ff;
-                        const u16 value2 = (reinterpret_cast<u16*>(trigDeltas)[2] + ((v1 >> 20) & 0x3ff) + ((v2 >> 20) & 0x3ff) - ((v0 >> 20) & 0x3ff)) & 0x3ff;
-                        *reinterpret_cast<u32*>(output) = value0 | (value1 << 10) | (value2 << 20);
-                        trigDeltas += 3 * sizeof(u16);
-                    } else if constexpr (BitSize == 16) {
-                        for (u32 j = 0; j < 3; ++j) {
-                            reinterpret_cast<u16*>(output)[j] = *reinterpret_cast<u16*>(trigDeltas)
-                                                                + reinterpret_cast<u16*>(output - index1 * stride)[j]
-                                                                + reinterpret_cast<u16*>(output - index2 * stride)[j]
-                                                                - reinterpret_cast<u16*>(output - index0 * stride)[j];
-                            trigDeltas += sizeof(u16);
-                        }
-                    } else {
-                        static_assert(false, "you shouldn't be here");
+                    OutputT value = 0;
+                    for (u32 k = 0; k < 3; ++k) {
+                        const OutputT orig = Extract(*src, k * BitSize, BitSize);
+                        value |= Insert(NegateOnesComplement::template invoke<OutputT>(orig, offset >> k & 1) + *deltaStream++, k * BitSize, BitSize);
                     }
+                    *output = value;
                 } else {
-                    if constexpr (BitSize == 8) {
-                        if (tableIndex == 0) {
-                            for (u32 j = 0; j < 3; ++j) {
-                                output[j] = *deltaValues++;
-                            }
-                        } else {
-                            for (u32 j = 0; j < 3; ++j) {
-                                output[j] = *deltaValues++ + (output - stride)[j];
-                            }
-                        }
-                    } else if constexpr (BitSize == 10) {
-                        if (tableIndex == 0) {
-                            const u16 value0 = reinterpret_cast<u16*>(deltaValues)[0];
-                            const u16 value1 = reinterpret_cast<u16*>(deltaValues)[1];
-                            const u16 value2 = reinterpret_cast<u16*>(deltaValues)[2];
-                            *reinterpret_cast<u32*>(output) = value0 | (value1 << 10) | (value2 << 20);
-                            deltaValues += 3 * sizeof(u16);
-                        } else {
-                            const u16 value0 = reinterpret_cast<u16*>(deltaValues)[0];
-                            const u16 value1 = reinterpret_cast<u16*>(deltaValues)[1];
-                            const u16 value2 = reinterpret_cast<u16*>(deltaValues)[2];
-                            const u32 base = *reinterpret_cast<u32*>(output - stride);
-                            *reinterpret_cast<u32*>(output) = (value0 + (base & 0x3ff)) | ((value1 + (base >> 10 & 0x3ff)) << 10) | ((value2 + (base >> 20 & 0x3ff)) << 20);
-                            deltaValues += 3 * sizeof(u16);
-                        }
-                    } else if constexpr (BitSize == 16) {
-                        if (tableIndex == 0) {
-                            for (u32 j = 0; j < 3; ++j) {
-                                reinterpret_cast<u16*>(output)[j] = *reinterpret_cast<u16*>(deltaValues);
-                                deltaValues += sizeof(u16);
-                            }
-                        } else {
-                            for (u32 j = 0; j < 3; ++j) {
-                                reinterpret_cast<u16*>(output)[j] = *reinterpret_cast<u16*>(deltaValues) + reinterpret_cast<u16*>(output - stride)[j];
-                                deltaValues += sizeof(u16);
-                            }
-                        }
-                    } else {
-                        static_assert(false, "you shouldn't be here");
+                    for (u32 k = 0; k < 3; ++k) {
+                        output[k] = NegateOnesComplement::template invoke<OutputT>(src[k], offset >> k & 1) + *deltaStream++;
                     }
                 }
-                output += stride;
-                ++tableIndex;
-            }
-            for (u32 i = groups->copyCount; i != 0; --i) {
+            } else if (const u64 index = ctx.indexBufferTable[tableIndex]; index & 0x3fffff) {
+                const u32 index0 = index & 0x3fffff;
+                const u32 index1 = index >> 0x16 & 0x1fffff;
+                const u32 index2 = index >> 0x2b;
+                const auto src0 = PtrSub(output, index0 * stride);
+                const auto src1 = PtrSub(output, index1 * stride);
+                const auto src2 = PtrSub(output, index2 * stride);
                 if constexpr (BitSize == 10) {
-                    *reinterpret_cast<u32*>(output) = *reinterpret_cast<u32*>(output - groups->backRefOffset); // they copy the entire thing this time
+                    OutputT value = 0;
+                    for (u32 k = 0; k < 3; ++k) {
+                        const OutputT orig = ExtractFinalQuadPoint(src0, src1, src2, k * BitSize, BitSize);
+                        value |= Insert(orig + *trigDeltas++, k * BitSize, BitSize);
+                    }
+                    *output = value;
                 } else {
-                    std::memcpy(output, output - groups->backRefOffset, (BitSize >> 3) * 3);
+                    for (u32 k = 0; k < 3; ++k) {
+                        output[k] = CalcFinalQuadPoint(src0[k], src1[k], src2[k]);
+                    }
                 }
-                output += stride;
+            } else if (tableIndex == 0) {
+                if constexpr (BitSize == 10) {
+                    const OutputT x = *valueStream++;
+                    const OutputT y = *valueStream++;
+                    const OutputT z = *valueStream++;
+                    *output = Insert(x, 0, BitSize) | Insert(y, 10, BitSize) | Insert(z, 20, BitSize);
+                } else {
+                    std::memcpy(output, valueStream, BitSize / 8 * 3);
+                    valueStream = PtrAdd(valueStream, BitSize / 8 * 3);
+                }
+            } else {
+                const auto src = PtrSub(output, stride);
+                if constexpr (BitSize == 10) {
+                    OutputT value = 0;
+                    for (u32 k = 0; k < 3; ++k) {
+                        value |= Insert(Extract(*src, k * BitSize, BitSize) + *valueStream++, k * BitSize, BitSize);
+                    }
+                    *output = value;
+                } else {
+                    for (u32 k = 0; k < 3; ++k) {
+                        output[k] = src[k] + *valueStream++;
+                    }
+                }
             }
-            tableIndex += groups->copyCount;
-            ++groups;
+            ++tableIndex;
+            output = PtrAdd(output, stride);
         }
+        for (u32 j = 0; j < group.copyCount; ++j) {
+            const auto src = PtrSub(output, group.backRefOffset);
+            if constexpr (BitSize == 10) {
+                SetComponent<OutputT, false>(output, src, 0, BitSize * 3);
+            } else {
+                std::memcpy(output, src, BitSize / 8 * 3);
+            }
+            output = PtrAdd(output, stride);
+        }
+        tableIndex += group.copyCount;
     }
 }
 
 template <bool UseBackRefDeltas>
-void DecodeTriangleDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
-    u16* deltaValues = reinterpret_cast<u16*>(inputStreams[0]);
-    u16* trigDeltas = reinterpret_cast<u16*>(inputStreams[1]);
-    const u32 flags = ctx.attrFlags[ctx.attrIndex];
-    const u32 stride = flags >> 0x18;
-    const u32 attrShift = flags >> 0x10 & 0xff;
-    const u32 compSize = flags >> 8 & 0xff;
-    const u32 compMask = ~(-1 << compSize);
-    const u64 copyMask = ~(-1ll << (compSize * 3));
-    const u64 keepMask = ~(copyMask << attrShift);
-    u8* output = ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride);
-
+void DecodeDeltasCustomSizeWithQuads(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
+    using InputT = u16;
+    using OutputT = u64;
+    
+    const u32 stride = ctx.GetStride();
+    const u32 attrShift = ctx.GetBitOffset();
+    const u32 compShift = ctx.GetComponentSize();
+    const InputT* valueStream = reinterpret_cast<const InputT*>(inputStreams[0]);
+    const InputT* trigDeltas = reinterpret_cast<const InputT*>(inputStreams[1]);
+    const InputT* deltaStream = reinterpret_cast<const InputT*>(inputStreams[2]);
+    OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
+    
     u32 tableIndex = 0;
-    if constexpr (UseBackRefDeltas) {
-        u16* refBaseValueStream = reinterpret_cast<u16*>(inputStreams[2]);
-        for (; numGroups != 0; --numGroups) {
-            for (u32 i = groups->rawCount; i != 0; --i) {
-                if (u32 offset = ctx.vertexBufferTable[tableIndex]) {
-                    const u64 value = *reinterpret_cast<u64*>(output - (offset >> 3) * stride) >> attrShift;
-                    const u8 v0 = offset & 1;
-                    const u8 v1 = (offset >> 1) & 1;
-                    const u8 v2 = (offset >> 2) & 1;
-                    const u64 value0 = ((((value & compMask) ^ -v0) & compMask) + reinterpret_cast<u16*>(refBaseValueStream)[0]) & compMask;
-                    const u64 value1 = (((((value >> compSize) & compMask) ^ -v1) & compMask) + reinterpret_cast<u16*>(refBaseValueStream)[1]) & compMask;
-                    const u64 value2 = (((((value >> (compSize * 2)) & compMask) ^ -v2) & compMask) + reinterpret_cast<u16*>(refBaseValueStream)[2]) & compMask;
-                    *reinterpret_cast<u64*>(output) = ((value0 | (value1 << compSize) | (value2 << (compSize * 2))) << attrShift) | (*reinterpret_cast<u64*>(output) & keepMask);
-                    refBaseValueStream += 3;
-                } else {
-                    const u64 value = ctx.indexBufferTable[tableIndex];
-                    if (value & 0x3fffff) {
-                        const u32 index0 = value & 0x3fffff;
-                        const u32 index1 = value >> 0x16 & 0x1fffff;
-                        const u32 index2 = value >> 0x2b;
-                        const u64 v0 = *reinterpret_cast<u64*>(output - index0 * stride) >> attrShift;
-                        const u64 v1 = *reinterpret_cast<u64*>(output - index1 * stride) >> attrShift;
-                        const u64 v2 = *reinterpret_cast<u64*>(output - index2 * stride) >> attrShift;
-                        const u64 value0 = (*trigDeltas++ + ((v1 & compMask) + (v2 & compMask) - (v0 & compMask))) & compMask;
-                        const u64 value1 = (*trigDeltas++ + (((v1 >> compSize) & compMask) + ((v2 >> compSize) & compMask) - ((v0 >> compSize) & compMask))) & compMask;
-                        const u64 value2 = (*trigDeltas++ + (((v1 >> (compSize * 2)) & compMask) + ((v2 >> (compSize * 2)) & compMask) - ((v0 >> (compSize * 2)) & compMask))) & compMask;
-                        *reinterpret_cast<u64*>(output) = ((value0 | (value1 << compSize) | (value2 << (compSize * 2))) << attrShift) | (*reinterpret_cast<u64*>(output) & keepMask);
-                    } else {
-                        if (tableIndex == 0) {
-                            const u64 value0 = *deltaValues++ & compMask;
-                            const u64 value1 = *deltaValues++ & compMask;
-                            const u64 value2 = *deltaValues++ & compMask;
-                            *reinterpret_cast<u64*>(output) = ((value0 | (value1 << compSize) | (value2 << (compSize * 2))) << attrShift) | (*reinterpret_cast<u64*>(output) & keepMask);
-                        } else {
-                            const u64 prev = *reinterpret_cast<u64*>(output - stride) >> attrShift;
-                            const u64 value0 = (*deltaValues++ + (prev & compMask)) & compMask;
-                            const u64 value1 = (*deltaValues++ + ((prev >> compSize) & compMask)) & compMask;
-                            const u64 value2 = (*deltaValues++ + ((prev >> (compSize * 2)) & compMask)) & compMask;
-                            *reinterpret_cast<u64*>(output) = ((value0 | (value1 << compSize) | (value2 << (compSize * 2))) << attrShift) | (*reinterpret_cast<u64*>(output) & keepMask);
-                        }
-                    }
+    for (u32 i = 0; i < numGroups; ++i) {
+        const auto& group = groups[i];
+        for (u32 j = 0; j < group.rawCount; ++j) {
+            u32 offset = 0;
+            if constexpr (UseBackRefDeltas) {
+                offset = ctx.vertexBufferTable[tableIndex];
+            }
+            if (offset) {
+                const auto src = PtrSub(output, (offset >> 3) * stride);
+                for (u32 k = 0; k < 3; ++k) {
+                    const OutputT orig = Extract(*src, attrShift + k * compShift, compShift);
+                    InsertComponent(
+                        output,
+                        NegateOnesComplement::template invoke<OutputT>(orig, offset >> k & 1) + *deltaStream++,
+                        attrShift + k * compShift,
+                        compShift
+                    );
                 }
-                output += stride;
-                ++tableIndex;
+            } else if (const u64 index = ctx.indexBufferTable[tableIndex]; index & 0x3fffff) {
+                const u32 index0 = index & 0x3fffff;
+                const u32 index1 = index >> 0x16 & 0x1fffff;
+                const u32 index2 = index >> 0x2b;
+                const auto src0 = PtrSub(output, index0 * stride);
+                const auto src1 = PtrSub(output, index1 * stride);
+                const auto src2 = PtrSub(output, index2 * stride);
+                const auto value0 = ExtractFinalQuadPoint(src0, src1, src2, attrShift, compShift) + *trigDeltas++;
+                const auto value1 = ExtractFinalQuadPoint(src0, src1, src2, attrShift + compShift, compShift) + *trigDeltas++;
+                const auto value2 = ExtractFinalQuadPoint(src0, src1, src2, attrShift + compShift * 2, compShift) + *trigDeltas++;
+                SetComponent(
+                    output,
+                    Insert(value0, attrShift, compShift) | Insert(value1, attrShift + compShift, compShift) | Insert(value2, attrShift + compShift * 2, compShift),
+                    attrShift,
+                    compShift * 3
+                );
+            } else if (tableIndex == 0) {
+                InsertComponents<3>(output, valueStream, attrShift, compShift);
+            } else {
+                const auto src = PtrSub(output, stride);
+                CopyComponents<3>(output, src, valueStream, attrShift, compShift);
             }
-            for (u32 i = groups->copyCount; i != 0; --i) {
-                *reinterpret_cast<u64*>(output) = (((*reinterpret_cast<u64*>(output - groups->backRefOffset) >> attrShift) & copyMask) << attrShift) | (*reinterpret_cast<u64*>(output) & keepMask);
-                output += stride;
-            }
-            tableIndex += groups->copyCount;
-            ++groups;
+            ++tableIndex;
+            output = PtrAdd(output, stride);
         }
-    } else {
-        for (; numGroups != 0; --numGroups) {
-            for (u32 i = groups->rawCount; i != 0; --i) {
-                const u64 value = ctx.indexBufferTable[tableIndex];
-                if (value & 0x3fffff) {
-                    const u32 index0 = value & 0x3fffff;
-                    const u32 index1 = value >> 0x16 & 0x1fffff;
-                    const u32 index2 = value >> 0x2b;
-                    const u64 v0 = *reinterpret_cast<u64*>(output - index0 * stride) >> attrShift;
-                    const u64 v1 = *reinterpret_cast<u64*>(output - index1 * stride) >> attrShift;
-                    const u64 v2 = *reinterpret_cast<u64*>(output - index2 * stride) >> attrShift;
-                    const u64 value0 = (*trigDeltas++ + ((v1 & compMask) + (v2 & compMask) - (v0 & compMask))) & compMask;
-                    const u64 value1 = (*trigDeltas++ + (((v1 >> compSize) & compMask) + ((v2 >> compSize) & compMask) - ((v0 >> compSize) & compMask))) & compMask;
-                    const u64 value2 = (*trigDeltas++ + (((v1 >> (compSize * 2)) & compMask) + ((v2 >> (compSize * 2)) & compMask) - ((v0 >> (compSize * 2)) & compMask))) & compMask;
-                    *reinterpret_cast<u64*>(output) = ((value0 | (value1 << compSize) | (value2 << (compSize * 2))) << attrShift) | (*reinterpret_cast<u64*>(output) & keepMask);
-                } else {
-                    if (tableIndex == 0) {
-                        const u64 value0 = *deltaValues++ & compMask;
-                        const u64 value1 = *deltaValues++ & compMask;
-                        const u64 value2 = *deltaValues++ & compMask;
-                        *reinterpret_cast<u64*>(output) = ((value0 | (value1 << compSize) | (value2 << (compSize * 2))) << attrShift) | (*reinterpret_cast<u64*>(output) & keepMask);
-                    } else {
-                        const u64 prev = *reinterpret_cast<u64*>(output - stride) >> attrShift;
-                        const u64 value0 = (*deltaValues++ + (prev & compMask)) & compMask;
-                        const u64 value1 = (*deltaValues++ + ((prev >> compSize) & compMask)) & compMask;
-                        const u64 value2 = (*deltaValues++ + ((prev >> (compSize * 2)) & compMask)) & compMask;
-                        *reinterpret_cast<u64*>(output) = ((value0 | (value1 << compSize) | (value2 << (compSize * 2))) << attrShift) | (*reinterpret_cast<u64*>(output) & keepMask);
-                    }
-                }
-                output += stride;
-                ++tableIndex;
-            }
-            for (u32 i = groups->copyCount; i != 0; --i) {
-                *reinterpret_cast<u64*>(output) = (((*reinterpret_cast<u64*>(output - groups->backRefOffset) >> attrShift) & copyMask) << attrShift) | (*reinterpret_cast<u64*>(output) & keepMask);
-                output += stride;
-            }
-            tableIndex += groups->copyCount;
-            ++groups;
+        for (u32 j = 0; j < group.copyCount; ++j) {
+            const u64 copyMask = ~(-1ll << (compShift * 3));
+            const u64 keepMask = ~(copyMask << attrShift);
+            *reinterpret_cast<u64*>(output) = (((*PtrSub(output, group.backRefOffset) >> attrShift) & copyMask) << attrShift) | (*reinterpret_cast<u64*>(output) & keepMask);
+            // const auto src = PtrSub(output, group.backRefOffset);
+            // SetComponent(output, src, attrShift, compShift * 3);
+            output = PtrAdd(output, stride);
         }
+        tableIndex += group.copyCount;
     }
 }
 
@@ -1142,7 +990,7 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                             // there might be a way to tell gcc to do this automatically, but I couldn't figure it out
                             Vec4f temp0, temp1, temp2, temp;
                             HalfToSingle(value0, temp0); HalfToSingle(value1, temp1); HalfToSingle(value2, temp2);
-                            temp.v = temp1.v + temp2.v - temp0.v;
+                            temp.v = CalcFinalQuadPoint(temp0.v, temp1.v, temp2.v);
                             SingleToHalf(temp, values);
                             WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
                         } else if constexpr (BitSize == 32) {
@@ -1208,7 +1056,7 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                         Vec4h values;
                         Vec4f temp0, temp1, temp2, temp;
                         HalfToSingle(value0, temp0); HalfToSingle(value1, temp1); HalfToSingle(value2, temp2);
-                        temp.v = temp1.v + temp2.v - temp0.v;
+                        temp.v = CalcFinalQuadPoint(temp0.v, temp1.v, temp2.v);
                         SingleToHalf(temp, values);
                         WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
                     } else if constexpr (BitSize == 32) {
@@ -1783,12 +1631,12 @@ DecodeAttributeFunc sAttributeDecodeFunctions[0x71] = {
     detail::DecodeDeltasCustomSize<u8, u32, true>, detail::DecodeDeltasCustomSize<u16, u32, true>,
     detail::DecodeDeltasCustomSize<u8, u64, true>, detail::DecodeDeltasCustomSize<u16, u64, true>,
 
-    detail::DecodeTriangleDeltas<8, false>, detail::DecodeTriangleDeltas<10, false>, 
-    detail::DecodeTriangleDeltas<16, false>, detail::DecodeTriangleDeltasCustomSize<false>,
+    detail::DecodeDeltasWithQuads<8, false>, detail::DecodeDeltasWithQuads<10, false>, 
+    detail::DecodeDeltasWithQuads<16, false>, detail::DecodeDeltasCustomSizeWithQuads<false>,
     detail::DecodeTriangleFloatDeltas<16, false>, detail::DecodeTriangleFloatDeltas<32, false>,
     
-    detail::DecodeTriangleDeltas<8, true>, detail::DecodeTriangleDeltas<10, true>,
-    detail::DecodeTriangleDeltas<16, true>, detail::DecodeTriangleDeltasCustomSize<true>,
+    detail::DecodeDeltasWithQuads<8, true>, detail::DecodeDeltasWithQuads<10, true>,
+    detail::DecodeDeltasWithQuads<16, true>, detail::DecodeDeltasCustomSizeWithQuads<true>,
     detail::DecodeTriangleFloatDeltas<16, true>, detail::DecodeTriangleFloatDeltas<32, true>,
     
     detail::DecodeCrossProduct<8>, detail::DecodeCrossProduct<10>, detail::DecodeCrossProduct<16>,

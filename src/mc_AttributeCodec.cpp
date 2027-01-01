@@ -101,13 +101,13 @@ void DecodeFixedTotals(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]
     const InputT* baseValueStream = reinterpret_cast<const InputT*>(inputStreams[0]);
     const InputT* valueStream = reinterpret_cast<const InputT*>(inputStreams[1]);
     const InputT* deltaStream = reinterpret_cast<const InputT*>(inputStreams[2]);
-    u32 tableIndex = 0;
+    u32 vertexIndex = 0;
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
         for (u32 j = 0; j < group.rawCount; ++j) {
             u32 offset = 0;
             if constexpr (UseBackRefDeltas) {
-                offset = ctx.vertexBufferTable[tableIndex++];
+                offset = ctx.vertexBufferTable[vertexIndex++];
             }
             if (offset) {
                 const auto src = PtrSub(output, (offset >> 3) * stride);
@@ -153,7 +153,7 @@ void DecodeFixedTotals(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]
             output = PtrAdd(output, stride);
         }
         if constexpr (UseBackRefDeltas) {
-            tableIndex += group.copyCount;
+            vertexIndex += group.copyCount;
         }
     }
 }
@@ -171,13 +171,13 @@ void DecodeRaw(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const
     const u32 stride = ctx.GetStride();
     OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
 
-    u32 tableIndex = 0;
+    u32 vertexIndex = 0;
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
         for (u32 j = 0; j < group.rawCount; ++j) {
             u32 offset = 0;
             if constexpr (UseBackRefDeltas) {
-                offset = ctx.vertexBufferTable[tableIndex++];
+                offset = ctx.vertexBufferTable[vertexIndex++];
             }
             if (offset) {
                 const auto src = PtrSub(output, (offset >> 3) * stride);
@@ -221,7 +221,7 @@ void DecodeRaw(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const
             output = PtrAdd(output, stride);
         }
         if constexpr (UseBackRefDeltas) {
-            tableIndex += group.copyCount;
+            vertexIndex += group.copyCount;
         }
     }
 }
@@ -255,13 +255,13 @@ void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
     const InputT* deltaStream = reinterpret_cast<const InputT*>(inputStreams[1]);
     OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
 
-    u32 tableIndex = 0;
+    u32 vertexIndex = 0;
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
         for (u32 j = 0; j < group.rawCount; ++j) {
             u32 offset = 0;
             if constexpr (UseBackRefDeltas) {
-                offset = ctx.vertexBufferTable[tableIndex++];
+                offset = ctx.vertexBufferTable[vertexIndex++];
             }
             if (offset) {
                 const auto src = PtrSub(output, (offset >> 3) * stride);
@@ -289,7 +289,7 @@ void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
             output = PtrAdd(output, stride);
         }
         if constexpr (UseBackRefDeltas) {
-            tableIndex += group.copyCount;
+            vertexIndex += group.copyCount;
         }
     }
 }
@@ -327,11 +327,11 @@ void DecodeRawWithTransform(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
     const InputT* deltaStream = reinterpret_cast<const InputT*>(inputStreams[1]);
     OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride);
     
-    u32 tableIndex = 0;
+    u32 vertexIndex = 0;
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
         for (u32 j = 0; j < group.rawCount; ++j) {
-            if (const u32 offset = ctx.vertexBufferTable[tableIndex++]) {
+            if (const u32 offset = ctx.vertexBufferTable[vertexIndex++]) {
                 const auto src = PtrSub(output, (offset >> 3) * stride);
                 if constexpr (BitSize == 10) {
                     OutputT value = 0;
@@ -367,7 +367,7 @@ void DecodeRawWithTransform(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
             }
             output = PtrAdd(output, stride);
         }
-        tableIndex += group.copyCount;
+        vertexIndex += group.copyCount;
     }
 }
 
@@ -464,11 +464,11 @@ void DecodeRawWithTransformAndWrap(VertexStreamContext& ctx, s32 vertexCount [[m
     const InputT* deltaStream = reinterpret_cast<const InputT*>(inputStreams[1]);
     OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
 
-    u32 tableIndex = 0;
+    u32 vertexIndex = 0;
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
         for (u32 j = 0; j < group.rawCount; ++j) {
-            if (const u32 offset = ctx.vertexBufferTable[tableIndex++]) {
+            if (const u32 offset = ctx.vertexBufferTable[vertexIndex++]) {
                 const auto src = PtrSub(output, (offset >> 3) * stride);
                 CalcDeltaWithWrapping<TransformOp>(output, src, deltaStream, offset);
             } else {
@@ -482,7 +482,7 @@ void DecodeRawWithTransformAndWrap(VertexStreamContext& ctx, s32 vertexCount [[m
             std::memcpy(output, src, BitSize / 8 * 3);
             output = PtrAdd(output, stride);
         }
-        tableIndex += group.copyCount;
+        vertexIndex += group.copyCount;
     }
 }
 
@@ -499,11 +499,11 @@ void DecodeRawCustomSizeWithTransform(VertexStreamContext& ctx, s32 vertexCount 
     const InputT* refBaseValueStream = reinterpret_cast<const InputT*>(inputStreams[1]);
     OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
 
-    u32 tableIndex = 0;
+    u32 vertexIndex = 0;
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
         for (u32 j = 0; j < group.rawCount; ++j) {
-            if (const u32 offset = ctx.vertexBufferTable[tableIndex++]) {
+            if (const u32 offset = ctx.vertexBufferTable[vertexIndex++]) {
                 const auto src = PtrSub(output, (offset >> 3) * stride);
                 if constexpr (IsThreeComponent) {
                     const OutputT x = NegateOnesComplement::template invoke<OutputT>(Extract(*src, attrShift, compShift), offset & 1) + *refBaseValueStream++;
@@ -547,7 +547,7 @@ void DecodeRawCustomSizeWithTransform(VertexStreamContext& ctx, s32 vertexCount 
             SetComponent(output, src, attrShift, compShift * compCount);
             output = PtrAdd(output, stride);
         }
-        tableIndex += group.copyCount;
+        vertexIndex += group.copyCount;
     }
 }
 
@@ -564,13 +564,13 @@ void DecodeDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], co
     const InputT* deltaStream = reinterpret_cast<const InputT*>(inputStreams[1]);
     OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
 
-    u32 tableIndex = 0;
+    u32 vertexIndex = 0;
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
         for (u32 j = 0; j < group.rawCount; ++j) {
             u32 offset = 0;
             if constexpr (UseBackRefDeltas) {
-                offset = ctx.vertexBufferTable[tableIndex]; // no increment here, we increment below
+                offset = ctx.vertexBufferTable[vertexIndex]; // no increment here, we increment below
             }
             if (offset) {
                 const auto src = PtrSub(output, (offset >> 3) * stride);
@@ -587,7 +587,7 @@ void DecodeDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], co
                         output[k] = src[k] + *deltaStream++;
                     }
                 }
-            } else if (tableIndex == 0) {
+            } else if (vertexIndex == 0) {
                 if constexpr (BitSize == 2) {
                     InsertComponent(output, static_cast<OutputT>(*valueStream++), 30, BitSize);
                 } else if constexpr (BitSize == 10) {
@@ -615,7 +615,7 @@ void DecodeDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], co
                     }
                 }
             }
-            ++tableIndex;
+            ++vertexIndex;
             output = PtrAdd(output, stride);
         }
         for (u32 j = 0; j < group.copyCount; ++j) {
@@ -629,7 +629,7 @@ void DecodeDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], co
             }
             output = PtrAdd(output, stride);
         }
-        tableIndex += group.copyCount;
+        vertexIndex += group.copyCount;
     }
 }
 
@@ -646,13 +646,13 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
     const InputT* deltaStream = reinterpret_cast<const InputT*>(inputStreams[1]);
     OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
 
-    u32 tableIndex = 0;
+    u32 vertexIndex = 0;
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
         for (u32 j = 0; j < group.rawCount; ++j) {
             u32 offset = 0;
             if constexpr (UseBackRefDeltas) {
-                offset = ctx.vertexBufferTable[tableIndex]; // no increment
+                offset = ctx.vertexBufferTable[vertexIndex]; // no increment
             }
             if (offset) {
                 const auto src = PtrSub(output, (offset >> 3) * stride);
@@ -663,7 +663,7 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                     case 4: CopyComponents<4>(output, src, deltaStream, attrShift, compShift); break;
                     default: UNREACHABLE_DEFAULT_CASE;
                 }
-            } else if (tableIndex == 0) {
+            } else if (vertexIndex == 0) {
                 switch (compCount) {
                     case 1: InsertComponents<1>(output, valueStream, attrShift, compShift); break;
                     case 2: InsertComponents<2>(output, valueStream, attrShift, compShift); break;
@@ -681,7 +681,7 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                     default: UNREACHABLE_DEFAULT_CASE;
                 }
             }
-            ++tableIndex;
+            ++vertexIndex;
             output = PtrAdd(output, stride);
         }
         for (u32 j = 0; j < group.copyCount; ++j) {
@@ -689,7 +689,7 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
             SetComponent(output, src, attrShift, compShift * compCount);
             output = PtrAdd(output, stride);
         }
-        tableIndex += group.copyCount;
+        vertexIndex += group.copyCount;
     }
 }
 
@@ -719,13 +719,13 @@ void DecodeDeltasWithQuads(VertexStreamContext& ctx, s32 vertexCount [[maybe_unu
     const InputT* deltaStream = reinterpret_cast<const InputT*>(inputStreams[2]);
     OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
 
-    u32 tableIndex = 0;
+    u32 vertexIndex = 0;
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
         for (u32 j = 0; j < group.rawCount; ++j) {
             u32 offset = 0;
             if constexpr (UseBackRefDeltas) {
-                offset = ctx.vertexBufferTable[tableIndex];
+                offset = ctx.vertexBufferTable[vertexIndex];
             }
             if (offset) {
                 const auto src = PtrSub(output, (offset >> 3) * stride);
@@ -741,7 +741,7 @@ void DecodeDeltasWithQuads(VertexStreamContext& ctx, s32 vertexCount [[maybe_unu
                         output[k] = NegateOnesComplement::template invoke<OutputT>(src[k], offset >> k & 1) + *deltaStream++;
                     }
                 }
-            } else if (const u64 index = ctx.indexBufferTable[tableIndex]; index & 0x3fffff) {
+            } else if (const u64 index = ctx.indexBufferTable[vertexIndex]; index & 0x3fffff) {
                 const u32 index0 = index & 0x3fffff;
                 const u32 index1 = index >> 0x16 & 0x1fffff;
                 const u32 index2 = index >> 0x2b;
@@ -760,7 +760,7 @@ void DecodeDeltasWithQuads(VertexStreamContext& ctx, s32 vertexCount [[maybe_unu
                         output[k] = CalcFinalQuadPoint(src0[k], src1[k], src2[k]);
                     }
                 }
-            } else if (tableIndex == 0) {
+            } else if (vertexIndex == 0) {
                 if constexpr (BitSize == 10) {
                     const OutputT x = *valueStream++;
                     const OutputT y = *valueStream++;
@@ -784,7 +784,7 @@ void DecodeDeltasWithQuads(VertexStreamContext& ctx, s32 vertexCount [[maybe_unu
                     }
                 }
             }
-            ++tableIndex;
+            ++vertexIndex;
             output = PtrAdd(output, stride);
         }
         for (u32 j = 0; j < group.copyCount; ++j) {
@@ -796,7 +796,7 @@ void DecodeDeltasWithQuads(VertexStreamContext& ctx, s32 vertexCount [[maybe_unu
             }
             output = PtrAdd(output, stride);
         }
-        tableIndex += group.copyCount;
+        vertexIndex += group.copyCount;
     }
 }
 
@@ -813,13 +813,13 @@ void DecodeDeltasCustomSizeWithQuads(VertexStreamContext& ctx, s32 vertexCount [
     const InputT* deltaStream = reinterpret_cast<const InputT*>(inputStreams[2]);
     OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
     
-    u32 tableIndex = 0;
+    u32 vertexIndex = 0;
     for (u32 i = 0; i < numGroups; ++i) {
         const auto& group = groups[i];
         for (u32 j = 0; j < group.rawCount; ++j) {
             u32 offset = 0;
             if constexpr (UseBackRefDeltas) {
-                offset = ctx.vertexBufferTable[tableIndex];
+                offset = ctx.vertexBufferTable[vertexIndex];
             }
             if (offset) {
                 const auto src = PtrSub(output, (offset >> 3) * stride);
@@ -832,7 +832,7 @@ void DecodeDeltasCustomSizeWithQuads(VertexStreamContext& ctx, s32 vertexCount [
                         compShift
                     );
                 }
-            } else if (const u64 index = ctx.indexBufferTable[tableIndex]; index & 0x3fffff) {
+            } else if (const u64 index = ctx.indexBufferTable[vertexIndex]; index & 0x3fffff) {
                 const u32 index0 = index & 0x3fffff;
                 const u32 index1 = index >> 0x16 & 0x1fffff;
                 const u32 index2 = index >> 0x2b;
@@ -848,13 +848,13 @@ void DecodeDeltasCustomSizeWithQuads(VertexStreamContext& ctx, s32 vertexCount [
                     attrShift,
                     compShift * 3
                 );
-            } else if (tableIndex == 0) {
+            } else if (vertexIndex == 0) {
                 InsertComponents<3>(output, valueStream, attrShift, compShift);
             } else {
                 const auto src = PtrSub(output, stride);
                 CopyComponents<3>(output, src, valueStream, attrShift, compShift);
             }
-            ++tableIndex;
+            ++vertexIndex;
             output = PtrAdd(output, stride);
         }
         for (u32 j = 0; j < group.copyCount; ++j) {
@@ -865,7 +865,7 @@ void DecodeDeltasCustomSizeWithQuads(VertexStreamContext& ctx, s32 vertexCount [
             // SetComponent(output, src, attrShift, compShift * 3);
             output = PtrAdd(output, stride);
         }
-        tableIndex += group.copyCount;
+        vertexIndex += group.copyCount;
     }
 }
 
@@ -948,11 +948,11 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
     const u32 stride = ctx.attrFlags[ctx.attrIndex] >> 0x18;
     u8* output = ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride);
 
-    u32 tableIndex = 0;
+    u32 vertexIndex = 0;
     if constexpr (UseBackRefDeltas) {
         for (; numGroups != 0; --numGroups) {
             for (u32 i = groups->rawCount; i != 0; --i) {
-                if (u32 offset = ctx.vertexBufferTable[tableIndex]) {
+                if (u32 offset = ctx.vertexBufferTable[vertexIndex]) {
                     if constexpr (BitSize == 16) {
                         Vec4h values;
                         std::memcpy(&values, output - (offset >> 3) * stride, sizeof(f16x4));
@@ -975,7 +975,7 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                         static_assert(false, "you shouldn't be here");
                     }
                 } else {
-                    const u64 value = ctx.indexBufferTable[tableIndex];
+                    const u64 value = ctx.indexBufferTable[vertexIndex];
                     if (value & 0x3fffff) {
                         const u32 index0 = value & 0x3fffff;
                         const u32 index1 = value >> 0x16 & 0x1fffff;
@@ -1005,7 +1005,7 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                             static_assert(false, "you shouldn't be here");
                         }
                     } else {
-                        if (tableIndex == 0) {
+                        if (vertexIndex == 0) {
                             if constexpr (BitSize == 16) {
                                 Vec4h values = {};
                                 WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
@@ -1031,19 +1031,19 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                     }
                 }
                 output += stride;
-                ++tableIndex;
+                ++vertexIndex;
             }
             for (u32 i = groups->copyCount; i != 0; --i) {
                 std::memcpy(output, output - groups->backRefOffset, (BitSize >> 3) * 3);
                 output += stride;
             }
-            tableIndex += groups->copyCount;
+            vertexIndex += groups->copyCount;
             ++groups;
         }
     } else {
         for (; numGroups != 0; --numGroups) {
             for (u32 i = groups->rawCount; i != 0; --i) {
-                const u64 value = ctx.indexBufferTable[tableIndex];
+                const u64 value = ctx.indexBufferTable[vertexIndex];
                 if (value & 0x3fffff) {
                     const u32 index0 = value & 0x3fffff;
                     const u32 index1 = value >> 0x16 & 0x1fffff;
@@ -1071,7 +1071,7 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                         static_assert(false, "you shouldn't be here");
                     }
                 } else {
-                    if (tableIndex == 0) {
+                    if (vertexIndex == 0) {
                         if constexpr (BitSize == 16) {
                             Vec4h values = {};
                             WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
@@ -1096,13 +1096,13 @@ void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe
                     }
                 }
                 output += stride;
-                ++tableIndex;
+                ++vertexIndex;
             }
             for (u32 i = groups->copyCount; i != 0; --i) {
                 std::memcpy(output, output - groups->backRefOffset, (BitSize >> 3) * 3);
                 output += stride;
             }
-            tableIndex += groups->copyCount;
+            vertexIndex += groups->copyCount;
             ++groups;
         }
     }
@@ -1331,13 +1331,13 @@ void DecodeTriangleTexCoords(VertexStreamContext& ctx, s32 vertexCount [[maybe_u
     };
     DecodeTexCoordFunc decodeFunc = sDecodingFuncs[(flags >> 3 & 3) + ((v & 1) << 1)];
 
-    u32 tableIndex = 0;
+    u32 vertexIndex = 0;
     for (; numGroups != 0; --numGroups) {
         for (u32 i = groups->rawCount; i != 0; --i) {
-            const u64 value = ctx.indexBufferTable[tableIndex];
+            const u64 value = ctx.indexBufferTable[vertexIndex];
             if (value) {
                 const Vec2 vec = decodeFunc(flipValues, output, vertStride, ctx.outputBuffer + (offset + ctx.baseVertexIndex * stride),
-                                            stride, value >> 0x16 & 0x1fffff, value >> 0x2b, tableIndex);
+                                            stride, value >> 0x16 & 0x1fffff, value >> 0x2b, vertexIndex);
                 // technically this is supposed to be an unconditional round to nearest with ties to even, but I'm too lazy to create a helper function to do that
                 // I don't think c++ has any builtin function that does that so instead we'll use std::rint which uses the current rounding mode
                 // this shouldn't be an issue since we set the rounding mode before decoding starts
@@ -1345,7 +1345,7 @@ void DecodeTriangleTexCoords(VertexStreamContext& ctx, s32 vertexCount [[maybe_u
                 reinterpret_cast<T*>(output)[1] = static_cast<T>(std::rint(vec.y)) + *baseValues++;
                 ++flipValues;
             } else {
-                if (tableIndex == 0) {
+                if (vertexIndex == 0) {
                     std::memcpy(output, deltaValues, sizeof(T) * 2);
                     deltaValues += 2;
                 } else {
@@ -1355,13 +1355,13 @@ void DecodeTriangleTexCoords(VertexStreamContext& ctx, s32 vertexCount [[maybe_u
                 }
             }
             output += vertStride;
-            ++tableIndex;
+            ++vertexIndex;
         }
         for (u32 i = groups->copyCount; i != 0; --i) {
             std::memcpy(output, output - groups->backRefOffset, sizeof(T) * 2);
             output += vertStride;
         }
-        tableIndex += groups->copyCount;
+        vertexIndex += groups->copyCount;
         ++groups;
     }
 }
@@ -1391,13 +1391,13 @@ void DecodeTriangleTexCoordsFloat(VertexStreamContext& ctx, s32 vertexCount [[ma
     };
     DecodeTexCoordFunc decodeFunc = sDecodingFuncs[(flags >> 3 & 3) + ((v & 1) << 1)];
     
-    u32 tableIndex = 0;
+    u32 vertexIndex = 0;
     for (; numGroups != 0; --numGroups) {
         for (u32 i = groups->rawCount; i != 0; --i) {
-            const u64 value = ctx.indexBufferTable[tableIndex];
+            const u64 value = ctx.indexBufferTable[vertexIndex];
             if (value) {
                 const Vec2 vec = decodeFunc(flipValues, output, vertStride, ctx.outputBuffer + (offset + ctx.baseVertexIndex * stride),
-                                            stride, value >> 0x16 & 0x1fffff, value >> 0x2b, tableIndex);
+                                            stride, value >> 0x16 & 0x1fffff, value >> 0x2b, vertexIndex);
                 if constexpr (std::is_same_v<T, f16>) {
                     Vec4h computed;
                     computed.f[0] = static_cast<f16>(vec.x);
@@ -1413,7 +1413,7 @@ void DecodeTriangleTexCoordsFloat(VertexStreamContext& ctx, s32 vertexCount [[ma
                 }
                 ++flipValues;
             } else {
-                if (tableIndex == 0) {
+                if (vertexIndex == 0) {
                     if constexpr (std::is_same_v<T, f16>) {
                         Vec4h computed = {};
                         WriteHalfFloatDeltas<2>(reinterpret_cast<u16*>(output), &inputStreams[1], streamCount - 1, computed);
@@ -1438,13 +1438,13 @@ void DecodeTriangleTexCoordsFloat(VertexStreamContext& ctx, s32 vertexCount [[ma
                 }
             }
             output += vertStride;
-            ++tableIndex;
+            ++vertexIndex;
         }
         for (u32 i = groups->copyCount; i != 0; --i) {
             std::memcpy(output, output - groups->backRefOffset, sizeof(T) * 2);
             output += vertStride;
         }
-        tableIndex += groups->copyCount;
+        vertexIndex += groups->copyCount;
         ++groups;
     }
 }
@@ -1461,10 +1461,10 @@ void DecodeFixedDistance(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
 
     if constexpr (UseBackRefDeltas) {
         u8* refBaseValueStream = inputStreams[3];
-        u32 tableIndex = 0;
+        u32 vertexIndex = 0;
         for (; numGroups; --numGroups) {
             for (u32 i = groups->rawCount; i != 0; --i) {
-                if (u32 offset = ctx.vertexBufferTable[tableIndex++]) {
+                if (u32 offset = ctx.vertexBufferTable[vertexIndex++]) {
                     if constexpr (BitSize == 8) {
                         const u8 value0 = offset & 1;
                         const u8 value1 = (offset >> 1) & 1;
@@ -1535,7 +1535,7 @@ void DecodeFixedDistance(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
                 }
                 output += stride;
             }
-            tableIndex += groups->copyCount;
+            vertexIndex += groups->copyCount;
             ++groups;
         }
     } else {

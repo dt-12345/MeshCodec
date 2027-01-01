@@ -87,9 +87,10 @@ ALWAYS_INLINE static void CopyMaskedBackrefs(u8* out, u32 stride, u32 offset, u3
     }
 }
 
-// stores the first component as a delta of the sum of the remaining components
-template <size_t BitSize, size_t ComponentCount, bool UseTable>
-void DecodeInternalDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
+// stores the sum of the components (+1) and derives the first component based on the sum of the remaining components
+// maybe this is better for compression if the sum is relatively constant compared to the individual components?
+template <size_t BitSize, size_t ComponentCount, bool UseBackRefDeltas>
+void DecodeFixedTotals(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(BitSize == 8 || (BitSize == 10 && ComponentCount == 3) || BitSize == 16, "Invalid bit size");
     static_assert(ComponentCount > 1 && ComponentCount < 5, "Invalid component count");
     using InputT = std::conditional_t<(BitSize > 8), u16, u8>;
@@ -105,7 +106,7 @@ void DecodeInternalDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unus
         const auto& group = groups[i];
         for (u32 j = 0; j < group.rawCount; ++j) {
             u32 offset = 0;
-            if constexpr (UseTable) {
+            if constexpr (UseBackRefDeltas) {
                 offset = ctx.vertexBufferTable[tableIndex++];
             }
             if (offset) {
@@ -151,14 +152,14 @@ void DecodeInternalDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unus
             }
             output = PtrAdd(output, stride);
         }
-        if constexpr (UseTable) {
+        if constexpr (UseBackRefDeltas) {
             tableIndex += group.copyCount;
         }
     }
 }
 
 // reads the value directly from the stream
-template <size_t BitSize, size_t ComponentCount, bool UseTable>
+template <size_t BitSize, size_t ComponentCount, bool UseBackRefDeltas>
 void DecodeRaw(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert((BitSize == 2 && ComponentCount == 1) || BitSize == 8 || (BitSize == 10 && ComponentCount == 3) || BitSize == 16 || BitSize == 32, "Invalid bit size");
     static_assert(ComponentCount > 0 && ComponentCount < 5, "Invalid component count");
@@ -175,7 +176,7 @@ void DecodeRaw(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const
         const auto& group = groups[i];
         for (u32 j = 0; j < group.rawCount; ++j) {
             u32 offset = 0;
-            if constexpr (UseTable) {
+            if constexpr (UseBackRefDeltas) {
                 offset = ctx.vertexBufferTable[tableIndex++];
             }
             if (offset) {
@@ -219,7 +220,7 @@ void DecodeRaw(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const
             }
             output = PtrAdd(output, stride);
         }
-        if constexpr (UseTable) {
+        if constexpr (UseBackRefDeltas) {
             tableIndex += group.copyCount;
         }
     }
@@ -241,7 +242,7 @@ ALWAYS_INLINE void InsertComponents(OutputT* out, InputT*& in, u32 offset, u32 c
 }
 
 // reads the value directly from the stream (non-byte aligned)
-template <typename InputT, typename OutputT, bool UseTable>
+template <typename InputT, typename OutputT, bool UseBackRefDeltas>
 void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(std::is_same_v<InputT, u8> || std::is_same_v<InputT, u16>, "Invalid input type");
     static_assert(std::is_same_v<OutputT, u32> || std::is_same_v<OutputT, u64>, "Invalid output type");
@@ -259,7 +260,7 @@ void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
         const auto& group = groups[i];
         for (u32 j = 0; j < group.rawCount; ++j) {
             u32 offset = 0;
-            if constexpr (UseTable) {
+            if constexpr (UseBackRefDeltas) {
                 offset = ctx.vertexBufferTable[tableIndex++];
             }
             if (offset) {
@@ -287,7 +288,7 @@ void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
             SetComponent(output, src, attrShift, compShift * compCount);
             output = PtrAdd(output, stride);
         }
-        if constexpr (UseTable) {
+        if constexpr (UseBackRefDeltas) {
             tableIndex += group.copyCount;
         }
     }
@@ -2020,12 +2021,12 @@ void DecodeFixedDistance(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
 } // namespace detail
 
 DecodeAttributeFunc sAttributeDecodeFunctions[0x71] = {
-    detail::DecodeInternalDeltas<8, 2, false>, detail::DecodeInternalDeltas<8, 3, false>, detail::DecodeInternalDeltas<8, 4, false>,
-    detail::DecodeInternalDeltas<10, 3, false>, detail::DecodeInternalDeltas<16, 2, false>, detail::DecodeInternalDeltas<16, 3, false>,
-    detail::DecodeInternalDeltas<16, 4, false>,
-    detail::DecodeInternalDeltas<8, 2, true>, detail::DecodeInternalDeltas<8, 3, true>, detail::DecodeInternalDeltas<8, 4, true>,
-    detail::DecodeInternalDeltas<10, 3, true>, detail::DecodeInternalDeltas<16, 2, true>, detail::DecodeInternalDeltas<16, 3, true>,
-    detail::DecodeInternalDeltas<16, 4, true>,
+    detail::DecodeFixedTotals<8, 2, false>, detail::DecodeFixedTotals<8, 3, false>, detail::DecodeFixedTotals<8, 4, false>,
+    detail::DecodeFixedTotals<10, 3, false>, detail::DecodeFixedTotals<16, 2, false>, detail::DecodeFixedTotals<16, 3, false>,
+    detail::DecodeFixedTotals<16, 4, false>,
+    detail::DecodeFixedTotals<8, 2, true>, detail::DecodeFixedTotals<8, 3, true>, detail::DecodeFixedTotals<8, 4, true>,
+    detail::DecodeFixedTotals<10, 3, true>, detail::DecodeFixedTotals<16, 2, true>, detail::DecodeFixedTotals<16, 3, true>,
+    detail::DecodeFixedTotals<16, 4, true>,
     
     detail::DecodeRaw<2, 1, false>, detail::DecodeRaw<8, 1, false>, detail::DecodeRaw<8, 2 /* or 16, 1 */, false>, detail::DecodeRaw<8, 3, false>, detail::DecodeRaw<8, 4 /* or 16, 2 or 32, 1 */, false>,
     detail::DecodeRaw<16, 3, false>, detail::DecodeRaw<16, 4 /* or 32, 2 */, false>, detail::DecodeRaw<32, 3, false>, detail::DecodeRaw<32, 4, false>, detail::DecodeRaw<10, 3, false>,

@@ -293,31 +293,28 @@ void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
     }
 }
 
-struct Op1 {
+struct NegateTwosComplement {
     template <typename T>
     ALWAYS_INLINE static constexpr T invoke(T val, T op) {
-        // op ? -val : val
         return (val ^ -op) + op;
     }
 };
 
-struct Op2 {
+struct NegateOnesComplement {
     template <typename T>
     ALWAYS_INLINE static constexpr T invoke(T val, T op) {
-        // op ? -val - 1 : val
         return val ^ -op;
     }
 };
 
-struct Op3 {
+struct NegateFloat {
     template <typename T>
     ALWAYS_INLINE static constexpr T invoke(T val, T op) {
-        // op ? val + std::numeric_limits<T>::min() : val
         return val ^ (op << (sizeof(T) * 8 - 1));
     }
 };
 
-template <size_t BitSize, typename Op>
+template <size_t BitSize, typename NegationOp>
 void DecodeRawWithTransform(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(BitSize == 8 || BitSize == 10 || BitSize == 16 || BitSize == 32, "Invalid bit size");
 
@@ -339,12 +336,12 @@ void DecodeRawWithTransform(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
                     OutputT value = 0;
                     for (u32 k = 0; k < 3; ++k) {
                         const OutputT orig = Extract(*src, k * BitSize, BitSize);
-                        value |= Insert(Op::template invoke<OutputT>(orig, offset >> k & 1) + *deltaStream++, k * BitSize, BitSize);
+                        value |= Insert(NegationOp::template invoke<OutputT>(orig, offset >> k & 1) + *deltaStream++, k * BitSize, BitSize);
                     }
                     *output = value;
                 } else {
                     for (u32 k = 0; k < 3; ++k) {
-                        output[k] = Op::template invoke<OutputT>(src[k], offset >> k & 1) + *deltaStream++;
+                        output[k] = NegationOp::template invoke<OutputT>(src[k], offset >> k & 1) + *deltaStream++;
                     }
                 }
             } else {
@@ -411,6 +408,7 @@ template <typename T>
 ALWAYS_INLINE static constexpr std::pair<s32, s32> WrapPlane(s32 u, s32 v) {
     // this "flips" each quadrant so that points far from the origin become close to the origin and vice versa
     // can also be thought of as connecting all four quadrants into a wrapped surface and putting the origin on the opposite side
+    // this is useful if the vertex and the vertex being delta'd cross the edge of the plane
     // 0 is treated as being on the positive quadrant
     // std::numeric_limits<s32>::min() maps to (1, 1) so it might be considered out of range (probably [-MAX, MAX])
     constexpr s32 MAX = std::numeric_limits<T>::max();
@@ -432,8 +430,8 @@ ALWAYS_INLINE static constexpr std::pair<s32, s32> WrapPlane(s32 u, s32 v, u32 n
 
 template <typename Op, typename OutputT, typename InputT>
 ALWAYS_INLINE static constexpr void Apply2(OutputT* out, const OutputT* src, InputT*& in, u32 mask) {
-    s32 u = Op1::template invoke<s32>(Op::invoke1(src[0]), mask & 1);
-    s32 v = Op1::template invoke<s32>(Op::invoke1(src[1]), mask >> 1 & 1);
+    s32 u = NegateTwosComplement::template invoke<s32>(Op::invoke1(src[0]), mask & 1);
+    s32 v = NegateTwosComplement::template invoke<s32>(Op::invoke1(src[1]), mask >> 1 & 1);
     if (mask >> 2 & 1) {
         std::tie(u, v) = WrapPlane<std::make_unsigned_t<OutputT>>(u, v);
     }
@@ -443,8 +441,8 @@ ALWAYS_INLINE static constexpr void Apply2(OutputT* out, const OutputT* src, Inp
 
 template <typename OutputT, typename InputT>
 ALWAYS_INLINE static constexpr void Apply2(OutputT* out, const OutputT* src, InputT*& in, u32 mask, u32 offset, u32 nbits) {
-    s32 u = Op1::template invoke<s32>((Extract(*src, offset, nbits) - (1 << (nbits - 1))) * 2 + 1, mask & 1);
-    s32 v = Op1::template invoke<s32>((Extract(*src, offset + nbits, nbits) - (1 << (nbits - 1))) * 2 + 1, mask >> 1 & 1);
+    s32 u = NegateTwosComplement::template invoke<s32>((Extract(*src, offset, nbits) - (1 << (nbits - 1))) * 2 + 1, mask & 1);
+    s32 v = NegateTwosComplement::template invoke<s32>((Extract(*src, offset + nbits, nbits) - (1 << (nbits - 1))) * 2 + 1, mask >> 1 & 1);
     if (mask >> 2 & 1) {
         std::tie(u, v) = WrapPlane(u, v, nbits);
     }
@@ -507,9 +505,9 @@ void DecodeRawCustomSizeWithTransform(VertexStreamContext& ctx, s32 vertexCount 
             if (const u32 offset = ctx.vertexBufferTable[tableIndex++]) {
                 const auto src = PtrSub(output, (offset >> 3) * stride);
                 if constexpr (IsType2) {
-                    const OutputT x = Op2::template invoke<OutputT>(Extract(*src, attrShift, compShift), offset & 1) + *refBaseValueStream++;
-                    const OutputT y = Op2::template invoke<OutputT>(Extract(*src, attrShift + compShift, compShift), offset >> 1 & 1) + *refBaseValueStream++;
-                    const OutputT z = Op2::template invoke<OutputT>(Extract(*src, attrShift + compShift * 2, compShift), offset >> 2 & 1) + *refBaseValueStream++;
+                    const OutputT x = NegateOnesComplement::template invoke<OutputT>(Extract(*src, attrShift, compShift), offset & 1) + *refBaseValueStream++;
+                    const OutputT y = NegateOnesComplement::template invoke<OutputT>(Extract(*src, attrShift + compShift, compShift), offset >> 1 & 1) + *refBaseValueStream++;
+                    const OutputT z = NegateOnesComplement::template invoke<OutputT>(Extract(*src, attrShift + compShift * 2, compShift), offset >> 2 & 1) + *refBaseValueStream++;
                     SetComponent(
                         output,
                         Insert(x, attrShift, compShift) | Insert(y, attrShift + compShift, compShift) | Insert(z, attrShift + compShift * 2, compShift),
@@ -2043,13 +2041,13 @@ DecodeAttributeFunc sAttributeDecodeFunctions[0x71] = {
     detail::DecodeRawCustomSize<u8, u32, true>, detail::DecodeRawCustomSize<u16, u32, true>,
     detail::DecodeRawCustomSize<u8, u64, true>, detail::DecodeRawCustomSize<u16, u64, true>,
 
-    detail::DecodeRawWithTransform<8, detail::Op1>, detail::DecodeRawWithTransform<10, detail::Op1>, detail::DecodeRawWithTransform<16, detail::Op1>,
-    detail::DecodeRawWithTransform<8, detail::Op2>, detail::DecodeRawWithTransform<10, detail::Op2>, detail::DecodeRawWithTransform<16, detail::Op2>,
+    detail::DecodeRawWithTransform<8, detail::NegateTwosComplement>, detail::DecodeRawWithTransform<10, detail::NegateTwosComplement>, detail::DecodeRawWithTransform<16, detail::NegateTwosComplement>,
+    detail::DecodeRawWithTransform<8, detail::NegateOnesComplement>, detail::DecodeRawWithTransform<10, detail::NegateOnesComplement>, detail::DecodeRawWithTransform<16, detail::NegateOnesComplement>,
     detail::DecodeRawCustomSizeWithTransform<true>,
     detail::DecodeRaw2WithTransform<8, detail::NullOp>, detail::DecodeRaw2WithTransform<16, detail::NullOp>,
     detail::DecodeRaw2WithTransform<8, detail::ScaleOp>, detail::DecodeRaw2WithTransform<16, detail::ScaleOp>,
     detail::DecodeRawCustomSizeWithTransform<false>,
-    detail::DecodeRawWithTransform<16, detail::Op3>, detail::DecodeRawWithTransform<32, detail::Op3>,
+    detail::DecodeRawWithTransform<16, detail::NegateFloat>, detail::DecodeRawWithTransform<32, detail::NegateFloat>,
 
     detail::DecodeDeltas<2, 1, false>, detail::DecodeDeltas<8, 1, false>, detail::DecodeDeltas<8, 2, false>, detail::DecodeDeltas<8, 3, false>,
     detail::DecodeDeltas<8, 4, false>, detail::DecodeDeltas<10, 3, false>, detail::DecodeDeltas<16, 1, false>, detail::DecodeDeltas<16, 2, false>,

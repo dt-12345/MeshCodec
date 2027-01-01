@@ -251,8 +251,8 @@ void DecodeRawCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_unuse
     const u32 attrShift = ctx.GetBitOffset();
     const u32 compShift = ctx.GetComponentSize();
     const u32 compCount = ctx.GetComponentCount();
-    InputT* input = reinterpret_cast<InputT*>(inputStreams[0]);
-    InputT* deltaStream = reinterpret_cast<InputT*>(inputStreams[1]);
+    const InputT* input = reinterpret_cast<const InputT*>(inputStreams[0]);
+    const InputT* deltaStream = reinterpret_cast<const InputT*>(inputStreams[1]);
     OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
 
     u32 tableIndex = 0;
@@ -638,271 +638,59 @@ void DecodeDeltasCustomSize(VertexStreamContext& ctx, s32 vertexCount [[maybe_un
     static_assert(std::is_same_v<InputT, u8> || std::is_same_v<InputT, u16>, "Invalid input type");
     static_assert(std::is_same_v<OutputT, u32> || std::is_same_v<OutputT, u64>, "Invalid output type");
     
-    #define MASK1(VALUE, SHIFT, MASK) ((((VALUE) >> (SHIFT)) & (MASK)) << (SHIFT))
-    #define MASK_ADD(VALUE, SHIFT, MASK, ADD) OutputT(OutputT(u32((((VALUE) >> (SHIFT)) & (MASK)) + (ADD)) & u32(MASK)) << (SHIFT))
-    
-    const u32 flags = ctx.attrFlags[ctx.attrIndex];
-    const u32 stride = flags >> 0x18;
-    const u32 attrShift = flags >> 0x10 & 0xff;
-    const u32 compShift = flags >> 0x8 & 0xff;
-    const OutputT copyMask = (2 << (compShift * (flags & 7) - 1)) - 1;
-    const OutputT keepMask = ~(copyMask << attrShift);
-    InputT* input = reinterpret_cast<InputT*>(inputStreams[0]);
-    OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride));
+    const u32 stride = ctx.GetStride();
+    const u32 attrShift = ctx.GetBitOffset();
+    const u32 compShift = ctx.GetComponentSize();
+    const u32 compCount = ctx.GetComponentCount();
+    const InputT* valueStream = reinterpret_cast<const InputT*>(inputStreams[0]);
+    const InputT* deltaStream = reinterpret_cast<const InputT*>(inputStreams[1]);
+    OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
 
-    switch (flags & 7) { // component count
-        case 1: {
-            u32 tableIndex = 0;
-            const OutputT mask = ~(-1ll << compShift);
+    u32 tableIndex = 0;
+    for (u32 i = 0; i < numGroups; ++i) {
+        const auto& group = groups[i];
+        for (u32 j = 0; j < group.rawCount; ++j) {
+            u32 offset = 0;
             if constexpr (UseTable) {
-                InputT* refBaseValueStream = reinterpret_cast<InputT*>(inputStreams[1]);
-
-                for (; numGroups != 0; --numGroups) {
-                    for (u32 i = groups->rawCount; i != 0; --i) {
-                        if (u32 offset = ctx.vertexBufferTable[tableIndex]) {
-                            *output = MASK_ADD(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - (offset >> 3) * stride), attrShift, mask, *refBaseValueStream++) | (*output & keepMask);
-                        } else {
-                            if (tableIndex == 0) {
-                                *output = (static_cast<InputT>(*input++) << attrShift) | (*output & keepMask);
-                            } else {
-                                *output = MASK_ADD(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride), attrShift, mask, *input++) | (*output & keepMask);
-                            }
-                        }
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                        ++tableIndex;
-                    }
-                    for (u32 i = groups->copyCount; i != 0; --i) {
-                        *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                    }
-                    tableIndex += groups->copyCount;
-                    ++groups;
+                offset = ctx.vertexBufferTable[tableIndex]; // no increment
+            }
+            if (offset) {
+                const auto src = PtrSub(output, (offset >> 3) * stride);
+                switch (compCount) {
+                    case 1: CopyComponents<1>(output, src, deltaStream, attrShift, compShift); break;
+                    case 2: CopyComponents<2>(output, src, deltaStream, attrShift, compShift); break;
+                    case 3: CopyComponents<3>(output, src, deltaStream, attrShift, compShift); break;
+                    case 4: CopyComponents<4>(output, src, deltaStream, attrShift, compShift); break;
+                    default: UNREACHABLE_DEFAULT_CASE;
+                }
+            } else if (tableIndex == 0) {
+                switch (compCount) {
+                    case 1: InsertComponents<1>(output, valueStream, attrShift, compShift); break;
+                    case 2: InsertComponents<2>(output, valueStream, attrShift, compShift); break;
+                    case 3: InsertComponents<3>(output, valueStream, attrShift, compShift); break;
+                    case 4: InsertComponents<4>(output, valueStream, attrShift, compShift); break;
+                    default: UNREACHABLE_DEFAULT_CASE;
                 }
             } else {
-                for (; numGroups != 0; --numGroups) {
-                    for (u32 i = groups->rawCount; i != 0; --i) {
-                        if (tableIndex == 0) {
-                            *output = (static_cast<InputT>(*input++) << attrShift) | (*output & keepMask);
-                        } else {
-                            *output = MASK_ADD(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride), attrShift, mask, *input++) | (*output & keepMask);
-                        }
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                        ++tableIndex;
-                    }
-                    for (u32 i = groups->copyCount; i != 0; --i) {
-                        *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                    }
-                    tableIndex += groups->copyCount;
-                    ++groups;
+                const auto src = PtrSub(output, stride);
+                switch (compCount) {
+                    case 1: CopyComponents<1>(output, src, valueStream, attrShift, compShift); break;
+                    case 2: CopyComponents<2>(output, src, valueStream, attrShift, compShift); break;
+                    case 3: CopyComponents<3>(output, src, valueStream, attrShift, compShift); break;
+                    case 4: CopyComponents<4>(output, src, valueStream, attrShift, compShift); break;
+                    default: UNREACHABLE_DEFAULT_CASE;
                 }
             }
-            return;
+            ++tableIndex;
+            output = PtrAdd(output, stride);
         }
-        case 2: {
-            u32 tableIndex = 0;
-            const OutputT mask = ~(-1ll << compShift);
-            if constexpr (UseTable) {
-                InputT* refBaseValueStream = reinterpret_cast<InputT*>(inputStreams[1]);
-
-                for (; numGroups != 0; --numGroups) {
-                    for (u32 i = groups->rawCount; i != 0; --i) {
-                        if (u32 offset = ctx.vertexBufferTable[tableIndex]) {
-                            OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - (offset >> 3) * stride);
-                            OutputT value0 = MASK_ADD(value, attrShift, mask, *refBaseValueStream++);
-                            OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *refBaseValueStream++);
-                            *output = value0 | value1 | (*output & keepMask);
-                        } else {
-                            if (tableIndex == 0) {
-                                OutputT value0 = *input++;
-                                OutputT value1 = *input++;
-                                *output = ((value0 | (value1 << compShift)) << attrShift) | (*output & keepMask);
-                            } else {
-                                OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride);
-                                OutputT value0 = MASK_ADD(value, attrShift, mask, *input++);
-                                OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *input++);
-                                *output = value0 | value1 | (*output & keepMask);
-                            }
-                        }
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                        ++tableIndex;
-                    }
-                    for (u32 i = groups->copyCount; i != 0; --i) {
-                        *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                    }
-                    tableIndex += groups->copyCount;
-                    ++groups;
-                }
-            } else {
-                for (; numGroups != 0; --numGroups) {
-                    for (u32 i = groups->rawCount; i != 0; --i) {
-                        if (tableIndex == 0) {
-                            OutputT value0 = *input++;
-                            OutputT value1 = *input++;
-                            *output = ((value0 | (value1 << compShift)) << attrShift) | (*output & keepMask);
-                        } else {
-                            OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride);
-                            OutputT value0 = MASK_ADD(value, attrShift, mask, *input++);
-                            OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *input++);
-                            *output = value0 | value1 | (*output & keepMask);
-                        }
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                        ++tableIndex;
-                    }
-                    for (u32 i = groups->copyCount; i != 0; --i) {
-                        *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                    }
-                    tableIndex += groups->copyCount;
-                    ++groups;
-                }
-            }
-            return;
+        for (u32 j = 0; j < group.copyCount; ++j) {
+            const auto src = PtrSub(output, group.backRefOffset);
+            SetComponent(output, src, attrShift, compShift * compCount);
+            output = PtrAdd(output, stride);
         }
-        case 3: {
-            u32 tableIndex = 0;
-            const OutputT mask = ~(-1ll << compShift);
-            if constexpr (UseTable) {
-                InputT* refBaseValueStream = reinterpret_cast<InputT*>(inputStreams[1]);
-
-                for (; numGroups != 0; --numGroups) {
-                    for (u32 i = groups->rawCount; i != 0; --i) {
-                        if (u32 offset = ctx.vertexBufferTable[tableIndex]) {
-                            OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - (offset >> 3) * stride);
-                            OutputT value0 = MASK_ADD(value, attrShift, mask, *refBaseValueStream++);
-                            OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *refBaseValueStream++);
-                            OutputT value2 = MASK_ADD(value, attrShift + compShift * 2, mask, *refBaseValueStream++);
-                            *output = value0 | value1 | value2 | (*output & keepMask);
-                        } else {
-                            if (tableIndex == 0) {
-                                OutputT value0 = *input++;
-                                OutputT value1 = *input++;
-                                OutputT value2 = *input++;
-                                *output = ((value0 | (value1 << compShift) | (value2 << (compShift * 2))) << attrShift) | (*output & keepMask);
-                            } else {
-                                OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride);
-                                OutputT value0 = MASK_ADD(value, attrShift, mask, *input++);
-                                OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *input++);
-                                OutputT value2 = MASK_ADD(value, attrShift + compShift * 2, mask, *input++);
-                                *output = value0 | value1 | value2 | (*output & keepMask);
-                            }
-                        }
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                        ++tableIndex;
-                    }
-                    for (u32 i = groups->copyCount; i != 0; --i) {
-                        *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                    }
-                    tableIndex += groups->copyCount;
-                    ++groups;
-                }
-            } else {
-                for (; numGroups != 0; --numGroups) {
-                    for (u32 i = groups->rawCount; i != 0; --i) {
-                        if (tableIndex == 0) {
-                            OutputT value0 = *input++;
-                            OutputT value1 = *input++;
-                            OutputT value2 = *input++;
-                            *output = ((value0 | (value1 << compShift) | (value2 << (compShift * 2))) << attrShift) | (*output & keepMask);
-                        } else {
-                            OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride);
-                            OutputT value0 = MASK_ADD(value, attrShift, mask, *input++);
-                            OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *input++);
-                            OutputT value2 = MASK_ADD(value, attrShift + compShift * 2, mask, *input++);
-                            *output = value0 | value1 | value2 | (*output & keepMask);
-                        }
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                        ++tableIndex;
-                    }
-                    for (u32 i = groups->copyCount; i != 0; --i) {
-                        *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                    }
-                    tableIndex += groups->copyCount;
-                    ++groups;
-                }
-            }
-            return;
-        }
-        case 4: {
-            u32 tableIndex = 0;
-            const OutputT mask = ~(-1ll << compShift);
-            if constexpr (UseTable) {
-                InputT* refBaseValueStream = reinterpret_cast<InputT*>(inputStreams[1]);
-
-                for (; numGroups != 0; --numGroups) {
-                    for (u32 i = groups->rawCount; i != 0; --i) {
-                        if (u32 offset = ctx.vertexBufferTable[tableIndex]) {
-                            OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - (offset >> 3) * stride);
-                            OutputT value0 = MASK_ADD(value, attrShift, mask, *refBaseValueStream++);
-                            OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *refBaseValueStream++);
-                            OutputT value2 = MASK_ADD(value, attrShift + compShift * 2, mask, *refBaseValueStream++);
-                            OutputT value3 = MASK_ADD(value, attrShift + compShift * 3, mask, *refBaseValueStream++);
-                            *output = value0 | value1 | value2 | value3 | (*output & keepMask);
-                        } else {
-                            if (tableIndex == 0) {
-                                OutputT value0 = *input++;
-                                OutputT value1 = *input++;
-                                OutputT value2 = *input++;
-                                OutputT value3 = *input++;
-                                *output = ((value0 | (value1 << compShift) | (value2 << (compShift * 2)) | (value3 << (compShift * 3))) << attrShift) | (*output & keepMask);
-                            } else {
-                                OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride);
-                                OutputT value0 = MASK_ADD(value, attrShift, mask, *input++);
-                                OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *input++);
-                                OutputT value2 = MASK_ADD(value, attrShift + compShift * 2, mask, *input++);
-                                OutputT value3 = MASK_ADD(value, attrShift + compShift * 3, mask, *input++);
-                                *output = value0 | value1 | value2 | value3 | (*output & keepMask);
-                            }
-                        }
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                        ++tableIndex;
-                    }
-                    for (u32 i = groups->copyCount; i != 0; --i) {
-                        *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                    }
-                    tableIndex += groups->copyCount;
-                    ++groups;
-                }
-            } else {
-                for (; numGroups != 0; --numGroups) {
-                    for (u32 i = groups->rawCount; i != 0; --i) {
-                        if (tableIndex == 0) {
-                            OutputT value0 = *input++;
-                            OutputT value1 = *input++;
-                            OutputT value2 = *input++;
-                            OutputT value3 = *input++;
-                            *output = ((value0 | (value1 << compShift) | (value2 << (compShift * 2)) | (value3 << (compShift * 3))) << attrShift) | (*output & keepMask);
-                        } else {
-                            OutputT value = *reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - stride);
-                            OutputT value0 = MASK_ADD(value, attrShift, mask, *input++);
-                            OutputT value1 = MASK_ADD(value, attrShift + compShift, mask, *input++);
-                            OutputT value2 = MASK_ADD(value, attrShift + compShift * 2, mask, *input++);
-                            OutputT value3 = MASK_ADD(value, attrShift + compShift * 3, mask, *input++);
-                            *output = value0 | value1 | value2 | value3 | (*output & keepMask);
-                        }
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                        ++tableIndex;
-                    }
-                    for (u32 i = groups->copyCount; i != 0; --i) {
-                        *output = MASK1(*reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) - groups->backRefOffset), attrShift, copyMask) | (*output & keepMask);
-                        output = reinterpret_cast<OutputT*>(reinterpret_cast<u8*>(output) + stride);
-                    }
-                    tableIndex += groups->copyCount;
-                    ++groups;
-                }
-            }
-            return;
-        }
-        default:
-            UNREACHABLE_DEFAULT_CASE
+        tableIndex += group.copyCount;
     }
-
-    #undef MASK
-    #undef MASK_ADD
 }
 
 template <size_t BitSize, bool UseTable>

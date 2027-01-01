@@ -87,7 +87,7 @@ size_t GetMeshCodecPackageDecompressedSize(const void* src, size_t srcSize) {
 }
 
 bool DecompressMeshCodecPackage(void* dst, size_t dstSize, const void* src, size_t srcSize, void* workBuffer, size_t workBufferSize) {
-    if (srcSize < 0xc || src == nullptr) {
+    if (srcSize < sizeof(ResMeshCodecPackageHeader) || src == nullptr) {
         return false;
     }
 
@@ -156,11 +156,11 @@ bool DecompressMeshCodecPackage(void* dst, size_t dstSize, const void* src, size
     // past the end of the bfres file data to 0 - the game itself doesn't do this but it appears to work fine
     // it might also be ZSTD versions (totk uses 1.3.7 or something) but that version doesn't have ZSTD_DCtx's definition in a header file
     // so it'd require some edits to use
-    std::memset(static_cast<u8*>(dst) + fileHeader->fileSize, 0, dstSize - fileHeader->fileSize);
+    std::memset(PtrAdd(dst, fileHeader->fileSize), 0, dstSize - fileHeader->fileSize);
     
     const u32 align = std::max(fmshHeader->vertexAlign, fmshHeader->indexAlign);
     output = AlignUp(AlignUp(static_cast<u8*>(dst) + fileHeader->fileSize, 8) + 0x120, align);
-    u32* sizeHeader = reinterpret_cast<u32*>(AlignUp(static_cast<u8*>(dst) + fileHeader->fileSize, 8));
+    u32* sizeHeader = reinterpret_cast<u32*>(AlignUp(PtrAdd(dst, fileHeader->fileSize), 8));
     sizeHeader[0] = reinterpret_cast<uintptr_t>(output) - reinterpret_cast<uintptr_t>(dst);
     sizeHeader[1] = decompressedSize;
 
@@ -235,7 +235,7 @@ std::size_t GetQuadDecompressedSize(const void* src, size_t srcSize) {
         return 0;
     }
 
-    const auto decompressedSize = ZSTD_getFrameContentSize(static_cast<const u8*>(src) + 4, srcSize - 4);
+    const auto decompressedSize = ZSTD_getFrameContentSize(PtrAdd(src, sizeof(u32)), srcSize - 4);
     if (decompressedSize == ZSTD_CONTENTSIZE_UNKNOWN || decompressedSize == ZSTD_CONTENTSIZE_ERROR) {
         return 0;
     }
@@ -249,7 +249,7 @@ bool DecompressQuad(void* dst, size_t dstSize, const void* src, size_t srcSize, 
     }
     
     // first 4 bytes is the crbin id
-    const void* frameHeader = reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(src) + 4);
+    const void* frameHeader = PtrAdd(src, sizeof(u32));
 
     auto work = aligned_unique_ptr<void>();
     if (workBuffer) {
@@ -261,13 +261,13 @@ bool DecompressQuad(void* dst, size_t dstSize, const void* src, size_t srcSize, 
         workBufferSize = sizeof(ZSTD_DCtx);
     }
 
-    const size_t decompressedSize = ZSTD_getFrameContentSize(frameHeader, srcSize - 4);
+    const size_t decompressedSize = ZSTD_getFrameContentSize(frameHeader, srcSize - sizeof(u32));
 
     if (dstSize < decompressedSize)
         return false;
 
     ZSTD_DCtx* dctx = ZSTD_initStaticDCtx(workBuffer, workBufferSize);
-    const size_t result = ZSTD_decompressDCtx(dctx, dst, dstSize, frameHeader, srcSize - 4);
+    const size_t result = ZSTD_decompressDCtx(dctx, dst, dstSize, frameHeader, srcSize - sizeof(u32));
     ZSTD_freeDCtx(dctx);
 
     return !ZSTD_isError(result);

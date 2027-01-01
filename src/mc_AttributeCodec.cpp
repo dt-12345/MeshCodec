@@ -485,12 +485,12 @@ void DecodeRawWithTransformAndWrap(VertexStreamContext& ctx, s32 vertexCount [[m
     }
 }
 
-template <bool IsType2>
+template <bool IsThreeComponent>
 void DecodeRawCustomSizeWithTransform(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
-    using InputT = std::conditional_t<IsType2, u16, u8>;
-    using OutputT = std::conditional_t<IsType2, u64, u32>;
+    using InputT = std::conditional_t<IsThreeComponent, u16, u8>;
+    using OutputT = std::conditional_t<IsThreeComponent, u64, u32>;
     
-    constexpr u32 compCount = IsType2 ? 3 : 2;
+    constexpr u32 compCount = IsThreeComponent ? 3 : 2;
     const u32 stride = ctx.GetStride();
     const u32 attrShift = ctx.GetBitOffset();
     const u32 compShift = ctx.GetComponentSize();
@@ -504,7 +504,7 @@ void DecodeRawCustomSizeWithTransform(VertexStreamContext& ctx, s32 vertexCount 
         for (u32 j = 0; j < group.rawCount; ++j) {
             if (const u32 offset = ctx.vertexBufferTable[tableIndex++]) {
                 const auto src = PtrSub(output, (offset >> 3) * stride);
-                if constexpr (IsType2) {
+                if constexpr (IsThreeComponent) {
                     const OutputT x = NegateOnesComplement::template invoke<OutputT>(Extract(*src, attrShift, compShift), offset & 1) + *refBaseValueStream++;
                     const OutputT y = NegateOnesComplement::template invoke<OutputT>(Extract(*src, attrShift + compShift, compShift), offset >> 1 & 1) + *refBaseValueStream++;
                     const OutputT z = NegateOnesComplement::template invoke<OutputT>(Extract(*src, attrShift + compShift * 2, compShift), offset >> 2 & 1) + *refBaseValueStream++;
@@ -518,7 +518,7 @@ void DecodeRawCustomSizeWithTransform(VertexStreamContext& ctx, s32 vertexCount 
                     CalcDeltaWithWrapping(output, src, refBaseValueStream, offset, attrShift, compShift);
                 }
             } else {
-                if constexpr (IsType2) {
+                if constexpr (IsThreeComponent) {
                     const OutputT x = *valueStream++;
                     const OutputT y = *valueStream++;
                     const OutputT z = *valueStream++;

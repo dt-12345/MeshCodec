@@ -107,7 +107,18 @@ bool DecompressMeshCodecPackage(void* dst, size_t dstSize, const void* src, size
         return false;
     }
 
-    ZSTD_DCtx* dctx = ZSTD_createDCtx();
+    auto work = aligned_unique_ptr<void>();
+    if (workBuffer) {
+        if (workBufferSize < sizeof(ZSTD_DCtx)) {
+            return false;
+        }
+    } else {
+        work = AllocateAligned(sizeof(ZSTD_DCtx), alignof(ZSTD_DCtx));
+        workBuffer = work.get();
+        workBufferSize = sizeof(ZSTD_DCtx);
+    }
+
+    ZSTD_DCtx* dctx = ZSTD_initStaticDCtx(workBuffer, workBufferSize);
     ZSTD_DCtx_setParameter(dctx, ZSTD_d_experimentalParam1, 1);
     ZSTD_decompressBegin(dctx);
     size_t size = 1;
@@ -119,7 +130,6 @@ bool DecompressMeshCodecPackage(void* dst, size_t dstSize, const void* src, size
     do {
         result = ZSTD_decompressContinue(dctx, output, remainingOutput, ptr, size);
         if (ZSTD_isError(result)) {
-            ZSTD_freeDCtx(dctx);
             return false;
         }
         ptr += size;
@@ -128,7 +138,6 @@ bool DecompressMeshCodecPackage(void* dst, size_t dstSize, const void* src, size
         output += result;
         remainingOutput -= result;
     } while (size != 0);
-    ZSTD_freeDCtx(dctx);
 
     if (!HasFMSHSection(dst)) {
         return true;
@@ -155,12 +164,11 @@ bool DecompressMeshCodecPackage(void* dst, size_t dstSize, const void* src, size
     sizeHeader[0] = reinterpret_cast<uintptr_t>(output) - reinterpret_cast<uintptr_t>(dst);
     sizeHeader[1] = decompressedSize;
 
-    auto work = aligned_unique_ptr<void>();
-    if (workBuffer) {
-        if (workBufferSize < fmshHeader->workMemSize) {
+    if (workBufferSize < fmshHeader->workMemSize) {
+        if (work == nullptr) { // user-provided work buffer, don't realloc
             return false;
         }
-    } else {
+
         work = AllocateAligned(fmshHeader->workMemSize, alignof(StackAllocator));
         workBuffer = work.get();
     }

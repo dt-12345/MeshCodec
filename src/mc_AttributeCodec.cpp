@@ -858,11 +858,8 @@ void DecodeDeltasCustomSizeWithQuads(VertexStreamContext& ctx, s32 vertexCount [
             output = PtrAdd(output, stride);
         }
         for (u32 j = 0; j < group.copyCount; ++j) {
-            const u64 copyMask = ~(-1ll << (compShift * 3));
-            const u64 keepMask = ~(copyMask << attrShift);
-            *reinterpret_cast<u64*>(output) = (((*PtrSub(output, group.backRefOffset) >> attrShift) & copyMask) << attrShift) | (*reinterpret_cast<u64*>(output) & keepMask);
-            // const auto src = PtrSub(output, group.backRefOffset);
-            // SetComponent(output, src, attrShift, compShift * 3);
+            const auto src = PtrSub(output, group.backRefOffset);
+            SetComponent(output, src, attrShift, compShift * 3);
             output = PtrAdd(output, stride);
         }
         vertexIndex += group.copyCount;

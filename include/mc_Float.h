@@ -73,8 +73,10 @@ struct fTxN {
 };
 
 using f16x2 = fTxN<f16, 2>;
+using f16x3 = fTxN<f16, 3>;
 using f16x4 = fTxN<f16, 4>;
 using f32x2 = fTxN<f32, 2>;
+using f32x3 = fTxN<f32, 3>;
 using f32x4 = fTxN<f32, 4>;
 
 #else

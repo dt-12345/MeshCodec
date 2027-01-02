@@ -46,6 +46,26 @@ struct VertexStreamContext {
     u32 GetComponentCount() const {
         return attrFlags[attrIndex] & 7;
     }
+
+    u32 GetOffset(u32 index) const {
+        return attrOffsets[index];
+    }
+
+    u32 GetStride(u32 index) const {
+        return attrFlags[index] >> 0x18 & 0xff;
+    }
+
+    u32 GetBitOffset(u32 index) const {
+        return attrFlags[index] >> 0x10 & 0xff;
+    }
+
+    u32 GetComponentSize(u32 index) const {
+        return attrFlags[index] >> 0x8 & 0xff;
+    }
+
+    u32 GetComponentCount(u32 index) const {
+        return attrFlags[index] & 7;
+    }
 };
 
 struct AttrStreamInfo {

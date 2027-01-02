@@ -140,7 +140,16 @@ struct Vec3 {
 
     static constexpr f32 cEpsilon = 8 * std::numeric_limits<f32>::epsilon();
 
-    Vec3 Cross(const Vec3& other) const {
+    constexpr f32 operator[](u32 index) const noexcept {
+        switch (index) {
+            case 0: return x;
+            case 1: return y;
+            case 2: return z;
+            default: return x;
+        }
+    }
+
+    constexpr Vec3 Cross(const Vec3& other) const noexcept {
         return {
             this->y * other.z - this->z * other.y,
             this->z * other.x - this->x * other.z,
@@ -148,15 +157,15 @@ struct Vec3 {
         };
     }
 
-    f32 Dot(const Vec3& other) const {
+    constexpr f32 Dot(const Vec3& other) const noexcept {
         return this->x * other.x + this->y * other.y + this->z * other.z;
     }
 
-    f32 SquaredLength() const {
+    constexpr f32 SquaredLength() const noexcept {
         return x * x + y * y + z * z;
     }
 
-    f32 Length() const {
+    constexpr f32 Length() const noexcept {
         const f32 squareDist = SquaredLength();
         if (squareDist > cEpsilon * cEpsilon) {
             return std::sqrt(squareDist);
@@ -165,7 +174,7 @@ struct Vec3 {
         }
     }
 
-    Vec3 operator+(const Vec3& other) const {
+    constexpr Vec3 operator+(const Vec3& other) const noexcept {
         return {
             this->x + other.x,
             this->y + other.y,
@@ -173,7 +182,7 @@ struct Vec3 {
         };
     }
     
-    Vec3 operator-(const Vec3& other) const {
+    constexpr Vec3 operator-(const Vec3& other) const noexcept {
         return {
             this->x - other.x,
             this->y - other.y,
@@ -181,7 +190,7 @@ struct Vec3 {
         };
     }
 
-    Vec3 operator*(const Vec3& other) const {
+    constexpr Vec3 operator*(const Vec3& other) const noexcept {
         return {
             this->x * other.x,
             this->y * other.y,
@@ -189,7 +198,7 @@ struct Vec3 {
         };
     }
 
-    Vec3 operator*(f32 scale) const {
+    constexpr Vec3 operator*(f32 scale) const noexcept {
         return {
             this->x * scale,
             this->y * scale,
@@ -197,7 +206,7 @@ struct Vec3 {
         };
     }
 
-    void Normalize() {
+    constexpr void Normalize() noexcept {
         const f32 len = Length();
         if (len > 0.f) {
             x /= len;

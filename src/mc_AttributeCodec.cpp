@@ -949,33 +949,34 @@ void DecodeFloatDeltasWithQuads(VertexStreamContext& ctx, s32 vertexCount [[mayb
 }
 
 template <size_t BitSize>
-void DecodeCrossProduct(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
+void DecodeNormal(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(BitSize == 8 || BitSize == 10 || BitSize == 16, "Invalid bit size");
+
+    using InputT = std::conditional_t<BitSize == 8, u8, u16>;
+    using OutputT = std::conditional_t<BitSize == 8, u8, std::conditional_t<BitSize == 16, u16, u32>>;
 
     const u8 index0 = *ctx.decompContext->currentPos++;
     const u8 index1 = *ctx.decompContext->currentPos++;
-    const u32 flags0 = ctx.attrFlags[index0];
-    const u32 stride0 = flags0 >> 0x18;
-    const u32 bitSize0 = flags0 >> 8 & 0xff;
-    const u32 offset0 = ctx.attrOffsets[index0] + ctx.baseVertexIndex * stride0;
-    const u32 flags1 = ctx.attrFlags[index1];
-    const u32 stride1 = flags1 >> 0x18;
-    const u32 bitSize1 = flags1 >> 8 & 0xff;
-    const u32 offset1 = ctx.attrOffsets[index1] + ctx.baseVertexIndex * stride1;
+    const u32 stride0 = ctx.GetStride(index0);
+    const u32 bitSize0 = ctx.GetComponentSize(index0);
+    const u32 offset0 = ctx.GetOffset(index0) + ctx.baseVertexIndex * stride0;
+    const u32 stride1 = ctx.GetStride(index1);
+    const u32 bitSize1 = ctx.GetComponentSize(index1);
+    const u32 offset1 = ctx.GetOffset(index1) + ctx.baseVertexIndex * stride1;
 
-    u8* baseValues = inputStreams[0];
-    u8* flipValues = inputStreams[1];
-    const u32 stride = ctx.attrFlags[ctx.attrIndex] >> 0x18;
-    u8* output = ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride);
+    const InputT* baseValues = reinterpret_cast<const InputT*>(inputStreams[0]);
+    const u8* flipValues = inputStreams[1];
+    const u32 stride = ctx.GetStride();
+    OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
 
-    constexpr auto convert8Bit = [](const u8* ptr) -> Vec3 {
+    constexpr auto snorm8ToFloat = [](const u8* ptr) -> Vec3 {
         return {
             static_cast<f32>(reinterpret_cast<const s8*>(ptr)[0]) / 127.f,
             static_cast<f32>(reinterpret_cast<const s8*>(ptr)[1]) / 127.f,
             static_cast<f32>(reinterpret_cast<const s8*>(ptr)[2]) / 127.f,
         };
     };
-    constexpr auto convert10Bit = [](const u8* ptr) -> Vec3 {
+    constexpr auto snorm10ToFloat = [](const u8* ptr) -> Vec3 {
         const s32 value = *reinterpret_cast<const s32*>(ptr);
         return {
             static_cast<f32>(value << 0x16 >> 0x16) / 511.f,
@@ -983,7 +984,7 @@ void DecodeCrossProduct(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused
             static_cast<f32>(value << 2 >> 0x16) / 511.f,
         };
     };
-    constexpr auto convert16Bit = [](const u8* ptr) -> Vec3 {
+    constexpr auto snorm16ToFloat = [](const u8* ptr) -> Vec3 {
         return {
             static_cast<f32>(reinterpret_cast<const s16*>(ptr)[0]) / 32767.f,
             static_cast<f32>(reinterpret_cast<const s16*>(ptr)[1]) / 32767.f,
@@ -997,72 +998,67 @@ void DecodeCrossProduct(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused
     ConvertFunc convertFunc1;
     switch (bitSize0) {
         case 8:
-            convertFunc0 = convert8Bit;
+            convertFunc0 = snorm8ToFloat;
             break;
         case 10:
-            convertFunc0 = convert10Bit;
+            convertFunc0 = snorm10ToFloat;
             break;
         case 16:
-            convertFunc0 = convert16Bit;
+            convertFunc0 = snorm16ToFloat;
             break;
         default:
             UNREACHABLE_DEFAULT_CASE
     }
     switch (bitSize1) {
         case 8:
-            convertFunc1 = convert8Bit;
+            convertFunc1 = snorm8ToFloat;
             break;
         case 10:
-            convertFunc1 = convert10Bit;
+            convertFunc1 = snorm10ToFloat;
             break;
         case 16:
-            convertFunc1 = convert16Bit;
+            convertFunc1 = snorm16ToFloat;
             break;
         default:
             UNREACHABLE_DEFAULT_CASE
     }
 
-    u32 index = 0;
-    for (; numGroups != 0; --numGroups){
-        for (u32 i = groups->rawCount; i != 0; --i) {
-            const Vec3 pos0 = convertFunc0(ctx.outputBuffer + index * stride0 + offset0);
-            const Vec3 pos1 = convertFunc1(ctx.outputBuffer + index * stride1 + offset1);
+    constexpr f32 MAX = static_cast<f32>((1 << (BitSize - 1)) - 1);
+
+    u32 vertexIndex = 0;
+    for (u32 i = 0; i < numGroups; ++i) {
+        const auto& group = groups[i];
+        for (u32 j = 0; j < group.rawCount; ++j) {
+            const Vec3 pos0 = convertFunc0(ctx.outputBuffer + offset0 + vertexIndex * stride0);
+            const Vec3 pos1 = convertFunc1(ctx.outputBuffer + offset1 + vertexIndex * stride1);
             Vec3 cross = pos0.Cross(pos1);
             cross.Normalize();
-            if constexpr (BitSize == 8) {
-                const u8 flip = *flipValues++;
-                output[0] = *baseValues++ + (static_cast<s32>(cross.x * 127.f) ^ -flip) + flip;
-                output[1] = *baseValues++ + (static_cast<s32>(cross.y * 127.f) ^ -flip) + flip;
-                output[2] = *baseValues++ + (static_cast<s32>(cross.z * 127.f) ^ -flip) + flip;
-            } else if constexpr (BitSize == 10) {
-                const u8 flip = *flipValues++;
-                const u16 value0 = (reinterpret_cast<u16*>(baseValues)[0] + (static_cast<s32>(cross.x * 511.f) ^ -flip) + flip) & 0x3ff;
-                const u16 value1 = (reinterpret_cast<u16*>(baseValues)[1] + (static_cast<s32>(cross.y * 511.f) ^ -flip) + flip) & 0x3ff;
-                const u16 value2 = (reinterpret_cast<u16*>(baseValues)[2] + (static_cast<s32>(cross.z * 511.f) ^ -flip) + flip) & 0x3ff;
-                *reinterpret_cast<u32*>(output) = value0 | (value1 << 10) | (value2 << 20);
-                baseValues += 3 * sizeof(u16);
-            } else if constexpr (BitSize == 16) {
-                const u8 flip = *flipValues++;
-                reinterpret_cast<u16*>(output)[0] = reinterpret_cast<u16*>(baseValues)[0] + (static_cast<s32>(cross.x * 32767.f) ^ -flip) + flip;
-                reinterpret_cast<u16*>(output)[1] = reinterpret_cast<u16*>(baseValues)[1] + (static_cast<s32>(cross.y * 32767.f) ^ -flip) + flip;
-                reinterpret_cast<u16*>(output)[2] = reinterpret_cast<u16*>(baseValues)[2] + (static_cast<s32>(cross.z * 32767.f) ^ -flip) + flip;
-                baseValues += 3 * sizeof(u16);
-            } else {
-                static_assert(false, "you shouldn't be here");
-            }
-            output += stride;
-            ++index;
-        }
-        for (u32 i = groups->copyCount; i != 0; --i) {
+            const u8 flip = *flipValues++;
             if constexpr (BitSize == 10) {
-                *reinterpret_cast<u32*>(output) = *reinterpret_cast<u32*>(output - groups->backRefOffset);
+                OutputT value = 0;
+                for (u32 k = 0; k < 3; ++k) {
+                    const OutputT comp = static_cast<OutputT>(NegateTwosComplement::template invoke<s32>(static_cast<s32>(cross[k] * MAX), flip)) + *baseValues++;
+                    value |= Insert(comp, k * BitSize, BitSize);
+                }
+                *output = value;
             } else {
-                std::memcpy(output, output - groups->backRefOffset, (BitSize >> 3) * 3);
+                for (u32 k = 0; k < 3; ++k) {
+                    output[k] = static_cast<OutputT>(NegateTwosComplement::template invoke<s32>(static_cast<s32>(cross[k] * MAX), flip)) + *baseValues++;
+                }
             }
-            output += stride;
+            ++vertexIndex;
+            output = PtrAdd(output, stride);
         }
-        index += groups->copyCount;
-        ++groups;
+        for (u32 j = 0; j < group.copyCount; ++j) {
+            const auto src = PtrSub(output, group.backRefOffset);
+            if constexpr (BitSize == 10) {
+                std::memcpy(output, src, sizeof(OutputT)); // not sure why they just copy the entire thing here
+            } else {
+                std::memcpy(output, src, BitSize / 8 * 3);
+            }
+            output = PtrAdd(output, stride);
+        }
+        vertexIndex += group.copyCount;
     }
 }
 
@@ -1479,7 +1475,7 @@ DecodeAttributeFunc sAttributeDecodeFunctions[0x71] = {
     detail::DecodeDeltasWithQuads<16, true>, detail::DecodeDeltasCustomSizeWithQuads<true>,
     detail::DecodeFloatDeltasWithQuads<16, true>, detail::DecodeFloatDeltasWithQuads<32, true>,
     
-    detail::DecodeCrossProduct<8>, detail::DecodeCrossProduct<10>, detail::DecodeCrossProduct<16>,
+    detail::DecodeNormal<8>, detail::DecodeNormal<10>, detail::DecodeNormal<16>,
 
     detail::DecodeTriangleTexCoords<s16>, detail::DecodeTriangleTexCoords<u16>,
     detail::DecodeTriangleTexCoordsFloat<f16>, detail::DecodeTriangleTexCoordsFloat<f32>,

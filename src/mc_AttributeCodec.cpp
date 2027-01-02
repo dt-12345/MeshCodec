@@ -1062,7 +1062,7 @@ void DecodeNormal(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], co
     }
 }
 
-using DecodeTexCoordFunc = Vec2 (*)(const u8* input, const u8* output, u32 stride, const u8* refStream, u32 refStreamStride, u32 indexA, u32 indexB, u32 indexC);
+using CalcTexCoordFunc = Vec2 (*)(const u8* input, const u8* output, u32 stride, const u8* posStream, u32 posStreamStride, u32 indexA, u32 indexB, u32 indexC);
 
 template <size_t BitSize, bool IsFloat>
 static inline Vec3 ReadVec(const u8* input) {
@@ -1104,184 +1104,176 @@ static inline Vec3 ReadVec(const u8* input) {
     }
 }
 
+// given three vertices: A, B, and C (C being the current vertex), assume we already have their positions
+// if we have the UV coordinates for A and B, this function calculates the corresponding UV coordinate for C
+// indexA and indexB here are how many vertices back from the current vertex those vertices are
 template <size_t BitSize, bool IsFloat, typename T>
-static Vec2 DecodeTexCoords_(const u8* input, const u8* output, u32 stride, const u8* refStream, u32 refStreamStride, u32 indexA, u32 indexB, u32 index) {
+static Vec2 CalculateTexCoord_(const u8* input, const u8* output, u32 stride, const u8* posStream, u32 posStreamStride, u32 indexA, u32 indexB, u32 indexC) {
     static_assert(BitSize == 8 || BitSize == 10 || BitSize == 16 || (BitSize == 32 && IsFloat), "Invalid bit size");
     static_assert(std::is_same_v<T, s16> || std::is_same_v<T, u16> || std::is_same_v<T, f16> || std::is_same_v<T, f32>, "Invalid type");
 
-    const Vec3 a = ReadVec<BitSize, IsFloat>(refStream + index * refStreamStride - indexA * refStreamStride);
-    const Vec3 b = ReadVec<BitSize, IsFloat>(refStream + index * refStreamStride - indexB * refStreamStride);
-    const Vec3 c = ReadVec<BitSize, IsFloat>(refStream + index * refStreamStride);
+    const Vec3 a = ReadVec<BitSize, IsFloat>(posStream + indexC * posStreamStride - indexA * posStreamStride);
+    const Vec3 b = ReadVec<BitSize, IsFloat>(posStream + indexC * posStreamStride - indexB * posStreamStride);
+    const Vec3 c = ReadVec<BitSize, IsFloat>(posStream + indexC * posStreamStride);                              // this vertex
     const Vec3 diffBA = b - a;
     const Vec3 diffCA = c - a;
 
+    // ||BA||^2
     const f32 squaredLen = std::max(diffBA.SquaredLength(), Vec3::cEpsilon);
-    const f32 ratio = diffBA.Dot(diffCA) / squaredLen;
+    // BA dot CA / ||BA||^2 = ||BA|| * ||CA|| * cos(theta) / ||BA||^2 = ||CA||/||BA|| * cos(theta)
+    const f32 ratioCos = diffBA.Dot(diffCA) / squaredLen;
 
+    // A + BA * ||CA||/||BA||*cos(theta) - A = BA hat * ||CA|| * cos(theta)
     // floats be weird sometimes but yeah this makes a difference
-    const Vec3 normalized = (a + diffBA * ratio) - a;
+    const Vec3 normalized = (a + diffBA * ratioCos) - a;
 
-    const T* stream0 = reinterpret_cast<const T*>(output - indexA * stride);
-    const T* stream1 = reinterpret_cast<const T*>(output - indexB * stride);
+    // fetch uvs for the vertices A and B
+    const T* uvA = reinterpret_cast<const T*>(output - indexA * stride);
+    const T* uvB = reinterpret_cast<const T*>(output - indexB * stride);
 
+    // (||CA||^2 - (BA hat * ||CA|| * cos(theta))^2) / ||BA||^2 = (||CA||^2 - ||CA||^2 * cos^2(theta)) / ||BA||^2 = ||CA||^2 * (1 - cos^2(theta)) / ||BA||^2
     const f32 dist = std::max((diffCA.SquaredLength() - normalized.SquaredLength()) / squaredLen, 0.f);
+    // sqrt(||CA||^2 * (1 - cos^2(theta)) / ||BA||^2) = ||CA||/||BA|| * sqrt(1 - cos^2(theta)) = ||CA||/||BA|| * sqrt(sin^2(theta)) = ||CA||/||BA|| * sin(theta)
+    const f32 ratioSin = std::sqrt(dist);
 
-    const f32 range0 = static_cast<f32>(stream1[0]) - static_cast<f32>(stream0[0]);
-    const f32 range1 = static_cast<f32>(stream1[1]) - static_cast<f32>(stream0[1]);
+    // BA uv difference
+    const f32 uDiffBA = static_cast<f32>(uvB[0]) - static_cast<f32>(uvA[0]);
+    const f32 vDiffBA = static_cast<f32>(uvB[1]) - static_cast<f32>(uvA[1]);
 
-    const f32 value0 = (*input != 0) ? -(std::sqrt(dist) * -range1) : (std::sqrt(dist) * -range1);
-    const f32 value1 = (*input != 0) ? -(std::sqrt(dist) * range0) : (std::sqrt(dist) * range0);
+    const f32 ux = uDiffBA * ratioCos;
+    const f32 vx = vDiffBA * ratioCos;
 
-    // this is super delicate, if you do value0 + range0 * ratio + static_cast<f32>(stream0[0]) it won't match
-    // don't you love floating point numbers
+    // I think this is flipping the order of the vertices (CW -> CCW)
+    const f32 uy = (*input != 0) ? -(-vDiffBA * ratioSin) : (-vDiffBA * ratioSin);
+    const f32 vy = (*input != 0) ? -(uDiffBA * ratioSin) : (uDiffBA * ratioSin);
+
     return {
-        range0 * ratio + static_cast<f32>(stream0[0]) + value0,
-        range1 * ratio + static_cast<f32>(stream0[1]) + value1,
+        static_cast<f32>(uvA[0]) + ux + uy,
+        static_cast<f32>(uvA[1]) + vx + vy,
     };
 }
 
 template <typename T>
-void DecodeTriangleTexCoords(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
+void DecodeTexCoordDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount [[maybe_unused]]) {
     static_assert(std::is_same_v<T, s16> || std::is_same_v<T, u16>, "Invalid type");
 
-    const u32 v = ctx.decompContext->bitStream0.ReadBackwards(5);
-    
-    T* deltaValues = reinterpret_cast<T*>(inputStreams[0]);
-    T* baseValues = reinterpret_cast<T*>(inputStreams[1]);
-    u8* flipValues = inputStreams[2];
+    const u32 posAttrInfo = ctx.decompContext->bitStream0.ReadBackwards(5);
+    const u32 posAttrIndex = posAttrInfo >> 1 & 0xf;
+    const u32 posIsFloat = posAttrInfo & 1;
 
-    const u32 flags = ctx.attrFlags[(v >> 1) & 0xf];
-    const u32 stride = flags >> 0x18;
-    const u32 offset = ctx.attrOffsets[(v >> 1) & 0xf];
+    const u32 posStride = ctx.GetStride(posAttrIndex);
+    const u32 posOffset = ctx.GetOffset(posAttrIndex);
+    const u32 posSizeType = ctx.GetPositionAttributeSizeType(posAttrIndex);
 
-    const u32 attrFlags = ctx.attrFlags[ctx.attrIndex];
-    const u32 vertStride = attrFlags >> 0x18;
-    u8* output = ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * vertStride);
+    const u32 stride = ctx.GetStride();
 
-    static DecodeTexCoordFunc sDecodingFuncs[5] = {
-        DecodeTexCoords_<8, false, T>,
-        DecodeTexCoords_<10, false, T>,
-        DecodeTexCoords_<16, false, T>,
-        DecodeTexCoords_<16, true, T>,
-        DecodeTexCoords_<32, true, T>,
+    const T* deltaValues = reinterpret_cast<const T*>(inputStreams[0]);
+    const T* baseValues = reinterpret_cast<const T*>(inputStreams[1]);
+    const u8* flipValues = inputStreams[2];
+    T* output = reinterpret_cast<T*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
+
+    static CalcTexCoordFunc sCalcFuncs[5] = {
+        CalculateTexCoord_<8, false, T>,
+        CalculateTexCoord_<16, false, T>,
+        CalculateTexCoord_<10, false, T>,
+        CalculateTexCoord_<16, true, T>,
+        CalculateTexCoord_<32, true, T>,
     };
-    DecodeTexCoordFunc decodeFunc = sDecodingFuncs[(flags >> 3 & 3) + ((v & 1) << 1)];
+    CalcTexCoordFunc texCoordCalcFunc = sCalcFuncs[posSizeType + (posIsFloat << 1)];
 
     u32 vertexIndex = 0;
-    for (; numGroups != 0; --numGroups) {
-        for (u32 i = groups->rawCount; i != 0; --i) {
-            const u64 value = ctx.indexBufferTable[vertexIndex];
-            if (value) {
-                const Vec2 vec = decodeFunc(flipValues, output, vertStride, ctx.outputBuffer + (offset + ctx.baseVertexIndex * stride),
-                                            stride, value >> 0x16 & 0x1fffff, value >> 0x2b, vertexIndex);
-                // technically this is supposed to be an unconditional round to nearest with ties to even, but I'm too lazy to create a helper function to do that
-                // I don't think c++ has any builtin function that does that so instead we'll use std::rint which uses the current rounding mode
-                // this shouldn't be an issue since we set the rounding mode before decoding starts
-                reinterpret_cast<T*>(output)[0] = static_cast<T>(std::rint(vec.x)) + *baseValues++;
-                reinterpret_cast<T*>(output)[1] = static_cast<T>(std::rint(vec.y)) + *baseValues++;
-                ++flipValues;
+    for (u32 i = 0; i < numGroups; ++i) {
+        const auto& group = groups[i];
+        for (u32 j = 0; j < group.rawCount; ++j) {
+            if (const u64 index = ctx.indexBufferTable[vertexIndex]) {
+                const u32 indexA = index >> 0x16 & 0x1fffff;
+                const u32 indexB = index >> 0x2b;
+                const u8* posStream = ctx.outputBuffer + posOffset + ctx.baseVertexIndex * posStride;
+                const Vec2 uv = texCoordCalcFunc(flipValues++, reinterpret_cast<const u8*>(output), stride, posStream, posStride, indexA, indexB, vertexIndex);
+                output[0] = static_cast<T>(std::rint(uv.x)) + *baseValues++;
+                output[1] = static_cast<T>(std::rint(uv.y)) + *baseValues++;
+            } else if (vertexIndex == 0) {
+                for (u32 k = 0; k < 2; ++k) {
+                    output[k] = *deltaValues++;
+                }
             } else {
-                if (vertexIndex == 0) {
-                    std::memcpy(output, deltaValues, sizeof(T) * 2);
-                    deltaValues += 2;
-                } else {
-                    for (u32 j = 0; j < 2; ++j) {
-                        reinterpret_cast<T*>(output)[j] = reinterpret_cast<T*>(output - vertStride)[j] + *deltaValues++;
-                    }
+                const auto src = PtrSub(output, stride);
+                for (u32 k = 0; k < 2; ++k) {
+                    output[k] = src[k] + *deltaValues++;
                 }
             }
-            output += vertStride;
             ++vertexIndex;
+            output = PtrAdd(output, stride);
         }
-        for (u32 i = groups->copyCount; i != 0; --i) {
-            std::memcpy(output, output - groups->backRefOffset, sizeof(T) * 2);
-            output += vertStride;
+        for (u32 j = 0; j < group.copyCount; ++j) {
+            const auto src = PtrSub(output, group.backRefOffset);
+            std::memcpy(output, src, sizeof(T) * 2);
+            output = PtrAdd(output, stride);
         }
-        vertexIndex += groups->copyCount;
-        ++groups;
+        vertexIndex += group.copyCount;
     }
 }
 
 template <typename T>
-void DecodeTriangleTexCoordsFloat(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount) {
+void DecodeFloatTexCoordDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount) {
     static_assert(std::is_same_v<T, f16> || std::is_same_v<T, f32>, "Invalid type");
 
-    const u32 v = ctx.decompContext->bitStream0.ReadBackwards(5);
-    
-    u8* flipValues = inputStreams[0];
+    using OutputT = std::conditional_t<std::is_same_v<T, f16>, u16, u32>;
 
-    const u32 flags = ctx.attrFlags[(v >> 1) & 0xf];
-    const u32 stride = flags >> 0x18;
-    const u32 offset = ctx.attrOffsets[(v >> 1) & 0xf];
+    const u32 posAttrInfo = ctx.decompContext->bitStream0.ReadBackwards(5);
+    const u32 posAttrIndex = posAttrInfo >> 1 & 0xf;
+    const u32 posIsFloat = posAttrInfo & 1;
 
-    const u32 attrFlags = ctx.attrFlags[ctx.attrIndex];
-    const u32 vertStride = attrFlags >> 0x18;
-    u8* output = ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * vertStride);
+    const u32 posStride = ctx.GetStride(posAttrIndex);
+    const u32 posOffset = ctx.GetOffset(posAttrIndex);
+    const u32 posSizeType = ctx.GetPositionAttributeSizeType(posAttrIndex);
 
-    static DecodeTexCoordFunc sDecodingFuncs[5] = {
-        DecodeTexCoords_<8, false, T>,
-        DecodeTexCoords_<10, false, T>,
-        DecodeTexCoords_<16, false, T>,
-        DecodeTexCoords_<16, true, T>,
-        DecodeTexCoords_<32, true, T>,
+    const u32 stride = ctx.GetStride();
+
+    const u8* flipValues = inputStreams[0];
+    OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.GetOffset() + ctx.baseVertexIndex * stride);
+
+    static CalcTexCoordFunc sCalcFuncs[5] = {
+        CalculateTexCoord_<8, false, T>,
+        CalculateTexCoord_<16, false, T>,
+        CalculateTexCoord_<10, false, T>,
+        CalculateTexCoord_<16, true, T>,
+        CalculateTexCoord_<32, true, T>,
     };
-    DecodeTexCoordFunc decodeFunc = sDecodingFuncs[(flags >> 3 & 3) + ((v & 1) << 1)];
-    
+    CalcTexCoordFunc texCoordCalcFunc = sCalcFuncs[posSizeType + (posIsFloat << 1)];
+
     u32 vertexIndex = 0;
-    for (; numGroups != 0; --numGroups) {
-        for (u32 i = groups->rawCount; i != 0; --i) {
-            const u64 value = ctx.indexBufferTable[vertexIndex];
-            if (value) {
-                const Vec2 vec = decodeFunc(flipValues, output, vertStride, ctx.outputBuffer + (offset + ctx.baseVertexIndex * stride),
-                                            stride, value >> 0x16 & 0x1fffff, value >> 0x2b, vertexIndex);
-                if constexpr (std::is_same_v<T, f16>) {
-                    Vec2h computed;
-                    computed.f[0] = static_cast<f16>(vec.x);
-                    computed.f[1] = static_cast<f16>(vec.y);
-                    WriteDeltas(reinterpret_cast<u16*>(output), &inputStreams[1], streamCount - 1, computed);
-                } else if constexpr (std::is_same_v<T, f32>) {
-                    Vec2f computed;
-                    computed.f[0] = vec.x;
-                    computed.f[1] = vec.y;
-                    WriteDeltas(reinterpret_cast<u32*>(output), &inputStreams[1], streamCount - 1, computed);
-                } else {
-                    static_assert(false, "you shouldn't be here");
-                }
-                ++flipValues;
+    for (u32 i = 0; i < numGroups; ++i) {
+        const auto& group = groups[i];
+        for (u32 j = 0; j < group.rawCount; ++j) {
+            if (const u64 index = ctx.indexBufferTable[vertexIndex]) {
+                const u32 indexA = index >> 0x16 & 0x1fffff;
+                const u32 indexB = index >> 0x2b;
+                const u8* posStream = ctx.outputBuffer + posOffset + ctx.baseVertexIndex * posStride;
+                const Vec2 uv = texCoordCalcFunc(flipValues++, reinterpret_cast<const u8*>(output), stride, posStream, posStride, indexA, indexB, vertexIndex);
+                const VecN<T, 2> values = {
+                    static_cast<T>(uv.x),
+                    static_cast<T>(uv.y),
+                };
+                WriteDeltas(output, inputStreams + 1, streamCount - 1, values);
+            } else if (vertexIndex == 0) {
+                VecN<T, 2> values = { 0, 0 };
+                WriteDeltas(output, inputStreams + 1, streamCount - 1, values);
             } else {
-                if (vertexIndex == 0) {
-                    if constexpr (std::is_same_v<T, f16>) {
-                        Vec2h computed = {};
-                        WriteDeltas(reinterpret_cast<u16*>(output), &inputStreams[1], streamCount - 1, computed);
-                    } else if constexpr (std::is_same_v<T, f32>) {
-                        Vec2f computed = {};
-                        WriteDeltas(reinterpret_cast<u32*>(output), &inputStreams[1], streamCount - 1, computed);
-                    } else {
-                        static_assert(false, "you shouldn't be here");
-                    }
-                } else {
-                    if constexpr (std::is_same_v<T, f16>) {
-                        Vec2h computed;
-                        std::memcpy(&computed, output - vertStride, sizeof(T) * 2);
-                        WriteDeltas(reinterpret_cast<u16*>(output), &inputStreams[1], streamCount - 1, computed);
-                    } else if constexpr (std::is_same_v<T, f32>) {
-                        Vec2f computed;
-                        std::memcpy(&computed, output - vertStride, sizeof(T) * 2);
-                        WriteDeltas(reinterpret_cast<u32*>(output), &inputStreams[1], streamCount - 1, computed);
-                    } else {
-                        static_assert(false, "you shouldn't be here");
-                    }
-                }
+                const auto src = PtrSub(output, stride);
+                VecN<T, 2> values;
+                std::memcpy(&values, src, sizeof(values));
+                WriteDeltas(output, inputStreams + 1, streamCount - 1, values);
             }
-            output += vertStride;
             ++vertexIndex;
+            output = PtrAdd(output, stride);
         }
-        for (u32 i = groups->copyCount; i != 0; --i) {
-            std::memcpy(output, output - groups->backRefOffset, sizeof(T) * 2);
-            output += vertStride;
+        for (u32 j = 0; j < group.copyCount; ++j) {
+            const auto src = PtrSub(output, group.backRefOffset);
+            std::memcpy(output, src, sizeof(T) * 2);
+            output = PtrAdd(output, stride);
         }
-        vertexIndex += groups->copyCount;
-        ++groups;
+        vertexIndex += group.copyCount;
     }
 }
 
@@ -1477,8 +1469,8 @@ DecodeAttributeFunc sAttributeDecodeFunctions[0x71] = {
     
     detail::DecodeNormal<8>, detail::DecodeNormal<10>, detail::DecodeNormal<16>,
 
-    detail::DecodeTriangleTexCoords<s16>, detail::DecodeTriangleTexCoords<u16>,
-    detail::DecodeTriangleTexCoordsFloat<f16>, detail::DecodeTriangleTexCoordsFloat<f32>,
+    detail::DecodeTexCoordDeltas<s16>, detail::DecodeTexCoordDeltas<u16>,
+    detail::DecodeFloatTexCoordDeltas<f16>, detail::DecodeFloatTexCoordDeltas<f32>,
 
     detail::DecodeFixedDistance<8, false>, detail::DecodeFixedDistance<10, false>, detail::DecodeFixedDistance<16, false>,
     detail::DecodeFixedDistance<8, true>, detail::DecodeFixedDistance<10, true>, detail::DecodeFixedDistance<16, true>,

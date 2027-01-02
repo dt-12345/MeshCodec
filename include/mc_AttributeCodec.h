@@ -43,6 +43,12 @@ struct VertexStreamContext {
         return attrFlags[attrIndex] >> 0x8 & 0xff;
     }
 
+    // 0 = 8 bit, 1 = 16-bit, 2 = 32-bit
+    // 32-bit can either be 10/10/10 uint or 32-bit float
+    u32 GetPositionAttributeSizeType() const {
+        return attrFlags[attrIndex] >> 3 & 3;
+    }
+
     u32 GetComponentCount() const {
         return attrFlags[attrIndex] & 7;
     }
@@ -61,6 +67,10 @@ struct VertexStreamContext {
 
     u32 GetComponentSize(u32 index) const {
         return attrFlags[index] >> 0x8 & 0xff;
+    }
+
+    u32 GetPositionAttributeSizeType(u32 index) const {
+        return attrFlags[index] >> 3 & 3;
     }
 
     u32 GetComponentCount(u32 index) const {

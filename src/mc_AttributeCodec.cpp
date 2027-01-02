@@ -866,242 +866,85 @@ void DecodeDeltasCustomSizeWithQuads(VertexStreamContext& ctx, s32 vertexCount [
     }
 }
 
-template <size_t ComponentCount>
-static void WriteHalfFloatDeltas(u16* output, u8** inputStreams, u32 streamCount [[maybe_unused]], const Vec4h& value) {
-    static_assert(ComponentCount > 0 && ComponentCount < 5, "Invalid component count");
-    
-    u8* signBits = inputStreams[0];
-    u8* exponentBitsPos = inputStreams[1];
-    u8* exponentBitsNeg = inputStreams[2];
-    u16* mantissaBits0 = reinterpret_cast<u16*>(inputStreams[3]);
-    u16* mantissaBits1 = reinterpret_cast<u16*>(inputStreams[4]);
-
-    for (u32 i = 0; i < ComponentCount; ++i) {
-        const u8 sign = *signBits++;
-        const u8 exponent = sign ? (*exponentBitsNeg++) : (*exponentBitsPos++);
-        const bool cond = exponent + sign == 0;
-        const u16 v = cond ? (*mantissaBits0++) : (*mantissaBits1++);
-        const u16 mantissa = cond ? (((-(v & 1) ^ v >> 1) + value.raw[i]) & 0x3ff) : v;
-
-        output[i] = ((value.raw[i] + exponent * 0x400) & 0x7c00) | ((value.raw[i] & 0x8000) ^ sign << 0xf) | mantissa;
-    }
-
-    inputStreams[0] = signBits;
-    inputStreams[1] = exponentBitsPos;
-    inputStreams[2] = exponentBitsNeg;
-    inputStreams[3] = reinterpret_cast<u8*>(mantissaBits0);
-    inputStreams[4] = reinterpret_cast<u8*>(mantissaBits1);
-}
-
-template <size_t ComponentCount>
-static void WriteFloatDeltas(u32* output, u8** inputStreams, u32 streamCount [[maybe_unused]], const Vec4f& value) {
-    static_assert(ComponentCount > 0 && ComponentCount < 5, "Invalid component count");
-    
-    u8* signBits = inputStreams[0];
-    u8* exponentBitsPos = inputStreams[1];
-    u8* exponentBitsNeg = inputStreams[2];
-    u8* mantissaBits0 = inputStreams[3];
-    u8* mantissaBits1 = inputStreams[4];
-
-    for (u32 i = 0; i < ComponentCount; ++i) {
-        const u8 sign = *signBits++;
-        const u8 exponent = sign ? (*exponentBitsNeg++) : (*exponentBitsPos++);
-        const bool cond = exponent + sign == 0;
-        u32 v;
-        if (cond) {
-            v = Swap(*reinterpret_cast<u32*>(mantissaBits0));
-            mantissaBits0 += 3;
-        } else {
-            v = Swap(*reinterpret_cast<u32*>(mantissaBits1));
-            mantissaBits1 += 3;
-        }
-        const u32 mantissa = cond ? (((-(v >> 8 & 1) ^ v >> 9) + value.raw[i]) & 0x7fffff) : (v >> 8);
-
-        output[i] = ((value.raw[i] + exponent * 0x800000) & 0x7f800000) | ((value.raw[i] & 0x80000000) ^ sign << 0x1f) | mantissa;
-    }
-
-    inputStreams[0] = signBits;
-    inputStreams[1] = exponentBitsPos;
-    inputStreams[2] = exponentBitsNeg;
-    inputStreams[3] = mantissaBits0;
-    inputStreams[4] = mantissaBits1;
-}
-
-static inline void HalfToSingle(const Vec4h& value, Vec4f& out) {
+ALWAYS_INLINE static constexpr void HalfToSingle(const Vec3h& value, Vec3f& out) {
     out.f[0] = static_cast<f32>(value.f[0]);
     out.f[1] = static_cast<f32>(value.f[1]);
     out.f[2] = static_cast<f32>(value.f[2]);
 }
 
-static inline void SingleToHalf(const Vec4f& value, Vec4h& out) {
+ALWAYS_INLINE static constexpr void SingleToHalf(const Vec3f& value, Vec3h& out) {
     out.f[0] = static_cast<f16>(value.f[0]);
     out.f[1] = static_cast<f16>(value.f[1]);
     out.f[2] = static_cast<f16>(value.f[2]);
 }
 
 template <size_t BitSize, bool UseBackRefDeltas>
-void DecodeTriangleFloatDeltas(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount) {
+void DecodeFloatDeltasWithQuads(VertexStreamContext& ctx, s32 vertexCount [[maybe_unused]], const VertexDecodeGroup* groups, u32 numGroups, u8** inputStreams, s32 streamCount) {
     static_assert(BitSize == 16 || BitSize == 32, "Invalid bit size");
-    const u32 stride = ctx.attrFlags[ctx.attrIndex] >> 0x18;
-    u8* output = ctx.outputBuffer + (ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride);
+
+    using T = std::conditional_t<BitSize == 16, f16, f32>;
+    using OutputT = std::conditional_t<BitSize == 16, u16, u32>;
+
+    const u32 stride = ctx.GetStride();
+    OutputT* output = reinterpret_cast<OutputT*>(ctx.outputBuffer + ctx.attrOffsets[ctx.attrIndex] + ctx.baseVertexIndex * stride);
 
     u32 vertexIndex = 0;
-    if constexpr (UseBackRefDeltas) {
-        for (; numGroups != 0; --numGroups) {
-            for (u32 i = groups->rawCount; i != 0; --i) {
-                if (u32 offset = ctx.vertexBufferTable[vertexIndex]) {
-                    if constexpr (BitSize == 16) {
-                        Vec4h values;
-                        std::memcpy(&values, output - (offset >> 3) * stride, sizeof(f16x4));
-                        if (offset & 7) {
-                            values.raw[0] ^= (offset & 1) << 0xf;
-                            values.raw[1] ^= (offset & 2) << 0xe;
-                            values.raw[2] ^= (offset & 4) << 0xd;
-                        }
-                        WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
-                    } else if constexpr (BitSize == 32) {
-                        Vec4f values;
-                        std::memcpy(&values, output - (offset >> 3) * stride, sizeof(f32x4));
-                        if (offset & 7) {
-                            values.raw[0] ^= (offset & 1) << 0x1f;
-                            values.raw[1] ^= (offset & 2) << 0x1e;
-                            values.raw[2] ^= (offset & 4) << 0x1d;
-                        }
-                        WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamCount, values);
-                    } else {
-                        static_assert(false, "you shouldn't be here");
-                    }
-                } else {
-                    const u64 value = ctx.indexBufferTable[vertexIndex];
-                    if (value & 0x3fffff) {
-                        const u32 index0 = value & 0x3fffff;
-                        const u32 index1 = value >> 0x16 & 0x1fffff;
-                        const u32 index2 = value >> 0x2b;
-                        if constexpr (BitSize == 16) {
-                            Vec4h value0, value1, value2;
-                            std::memcpy(&value0, output - index0 * stride, sizeof(Vec4h));
-                            std::memcpy(&value1, output - index1 * stride, sizeof(Vec4h));
-                            std::memcpy(&value2, output - index2 * stride, sizeof(Vec4h));
-                            Vec4h values;
-                            // intermediates are kept as floats instead of converting between every step
-                            // there might be a way to tell gcc to do this automatically, but I couldn't figure it out
-                            Vec4f temp0, temp1, temp2, temp;
-                            HalfToSingle(value0, temp0); HalfToSingle(value1, temp1); HalfToSingle(value2, temp2);
-                            temp.v = CalcFinalQuadPoint(temp0.v, temp1.v, temp2.v);
-                            SingleToHalf(temp, values);
-                            WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
-                        } else if constexpr (BitSize == 32) {
-                            f32x4 value0, value1, value2;
-                            std::memcpy(&value0, output - index0 * stride, sizeof(f32x4));
-                            std::memcpy(&value1, output - index1 * stride, sizeof(f32x4));
-                            std::memcpy(&value2, output - index2 * stride, sizeof(f32x4));
-                            Vec4f values;
-                            values.v = value1 + value2 - value0;
-                            WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamCount, values);
-                        } else {
-                            static_assert(false, "you shouldn't be here");
-                        }
-                    } else {
-                        if (vertexIndex == 0) {
-                            if constexpr (BitSize == 16) {
-                                Vec4h values = {};
-                                WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
-                            } else if constexpr (BitSize == 32) {
-                                Vec4f values = {};
-                                WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamCount, values);
-                            } else {
-                                static_assert(false, "you shouldn't be here");
-                            }
-                        } else {
-                            if constexpr (BitSize == 16) {
-                                Vec4h values;
-                                std::memcpy(&values, output - stride, sizeof(u16) * 3);
-                                WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
-                            } else if constexpr (BitSize == 32) {
-                                Vec4f values;
-                                std::memcpy(&values, output - stride, sizeof(u32) * 3);
-                                WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamCount, values);
-                            } else {
-                                static_assert(false, "you shouldn't be here");
-                            }
-                        }
-                    }
+    for (u32 i = 0; i < numGroups; ++i) {
+        const auto& group = groups[i];
+        for (u32 j = 0; j < group.rawCount; ++j) {
+            u32 offset = 0;
+            if constexpr (UseBackRefDeltas) {
+                offset = ctx.vertexBufferTable[vertexIndex];
+            }
+            if (offset) {
+                const auto src = PtrSub(output, (offset >> 3) * stride);
+                VecN<T, 3> values;
+                std::memcpy(&values, src, sizeof(values));
+                for (u32 k = 0; k < 3; ++k) {
+                    values.raw[k] = NegateFloat::template invoke<OutputT>(values.raw[k], offset >> k & 1);
                 }
-                output += stride;
-                ++vertexIndex;
-            }
-            for (u32 i = groups->copyCount; i != 0; --i) {
-                std::memcpy(output, output - groups->backRefOffset, (BitSize >> 3) * 3);
-                output += stride;
-            }
-            vertexIndex += groups->copyCount;
-            ++groups;
-        }
-    } else {
-        for (; numGroups != 0; --numGroups) {
-            for (u32 i = groups->rawCount; i != 0; --i) {
-                const u64 value = ctx.indexBufferTable[vertexIndex];
-                if (value & 0x3fffff) {
-                    const u32 index0 = value & 0x3fffff;
-                    const u32 index1 = value >> 0x16 & 0x1fffff;
-                    const u32 index2 = value >> 0x2b;
-                    if constexpr (BitSize == 16) {
-                        Vec4h value0, value1, value2;
-                        std::memcpy(&value0, output - index0 * stride, sizeof(Vec4h));
-                        std::memcpy(&value1, output - index1 * stride, sizeof(Vec4h));
-                        std::memcpy(&value2, output - index2 * stride, sizeof(Vec4h));
-                        Vec4h values;
-                        Vec4f temp0, temp1, temp2, temp;
-                        HalfToSingle(value0, temp0); HalfToSingle(value1, temp1); HalfToSingle(value2, temp2);
-                        temp.v = CalcFinalQuadPoint(temp0.v, temp1.v, temp2.v);
-                        SingleToHalf(temp, values);
-                        WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
-                    } else if constexpr (BitSize == 32) {
-                        f32x4 value0, value1, value2;
-                        std::memcpy(&value0, output - index0 * stride, sizeof(f32x4));
-                        std::memcpy(&value1, output - index1 * stride, sizeof(f32x4));
-                        std::memcpy(&value2, output - index2 * stride, sizeof(f32x4));
-                        Vec4f values;
-                        values.v = value1 + value2 - value0;
-                        WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamCount, values);
-                    } else {
-                        static_assert(false, "you shouldn't be here");
-                    }
+                WriteDeltas(output, inputStreams, streamCount, values);
+            } else if (const u64 index = ctx.indexBufferTable[vertexIndex]; index & 0x3fffff) {
+                const u32 index0 = index & 0x3fffff;
+                const u32 index1 = index >> 0x16 & 0x1fffff;
+                const u32 index2 = index >> 0x2b;
+                const auto src0 = PtrSub(output, index0 * stride);
+                const auto src1 = PtrSub(output, index1 * stride);
+                const auto src2 = PtrSub(output, index2 * stride);
+                VecN<T, 3> value0, value1, value2;
+                std::memcpy(&value0, src0, sizeof(value0));
+                std::memcpy(&value1, src1, sizeof(value1));
+                std::memcpy(&value2, src2, sizeof(value2));
+                VecN<T, 3> values;
+                if constexpr (BitSize == 16) {
+                    // intermediates need to be kept as floats
+                    Vec3f temp0, temp1, temp2;
+                    HalfToSingle(value0, temp0); HalfToSingle(value1, temp1); HalfToSingle(value2, temp2);
+                    Vec3f temp;
+                    temp.v = CalcFinalQuadPoint(temp0.v, temp1.v, temp2.v);
+                    SingleToHalf(temp, values);
                 } else {
-                    if (vertexIndex == 0) {
-                        if constexpr (BitSize == 16) {
-                            Vec4h values = {};
-                            WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
-                        } else if constexpr (BitSize == 32) {
-                            Vec4f values = {};
-                            WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamCount, values);
-                        } else {
-                            static_assert(false, "you shouldn't be here");
-                        }
-                    } else {
-                        if constexpr (BitSize == 16) {
-                            Vec4h values;
-                            std::memcpy(&values, output - stride, (BitSize >> 3) * 3);
-                            WriteHalfFloatDeltas<3>(reinterpret_cast<u16*>(output), inputStreams, streamCount, values);
-                        } else if constexpr (BitSize == 32) {
-                            Vec4f values;
-                            std::memcpy(&values, output - stride, (BitSize >> 3) * 3);
-                            WriteFloatDeltas<3>(reinterpret_cast<u32*>(output), inputStreams, streamCount, values);
-                        } else {
-                            static_assert(false, "you shouldn't be here");
-                        }
-                    }
+                    values.v = CalcFinalQuadPoint(value0.v, value1.v, value2.v);
                 }
-                output += stride;
-                ++vertexIndex;
+                WriteDeltas(output, inputStreams, streamCount, values);
+            } else if (vertexIndex == 0) {
+                VecN<T, 3> values = { 0, 0, 0 };
+                WriteDeltas(output, inputStreams, streamCount, values);
+            } else {
+                const auto src = PtrSub(output, stride);
+                VecN<T, 3> values;
+                std::memcpy(&values.raw, src, sizeof(values.raw));
+                WriteDeltas(output, inputStreams, streamCount, values);
             }
-            for (u32 i = groups->copyCount; i != 0; --i) {
-                std::memcpy(output, output - groups->backRefOffset, (BitSize >> 3) * 3);
-                output += stride;
-            }
-            vertexIndex += groups->copyCount;
-            ++groups;
+            ++vertexIndex;
+            output = PtrAdd(output, stride);
         }
+        for (u32 j = 0; j < group.copyCount; ++j) {
+            const auto src = PtrSub(output, group.backRefOffset);
+            std::memcpy(output, src, BitSize / 8 * 3);
+            output = PtrAdd(output, stride);
+        }
+        vertexIndex += group.copyCount;
     }
 }
 
@@ -1396,15 +1239,15 @@ void DecodeTriangleTexCoordsFloat(VertexStreamContext& ctx, s32 vertexCount [[ma
                 const Vec2 vec = decodeFunc(flipValues, output, vertStride, ctx.outputBuffer + (offset + ctx.baseVertexIndex * stride),
                                             stride, value >> 0x16 & 0x1fffff, value >> 0x2b, vertexIndex);
                 if constexpr (std::is_same_v<T, f16>) {
-                    Vec4h computed;
+                    Vec2h computed;
                     computed.f[0] = static_cast<f16>(vec.x);
                     computed.f[1] = static_cast<f16>(vec.y);
-                    WriteHalfFloatDeltas<2>(reinterpret_cast<u16*>(output), &inputStreams[1], streamCount - 1, computed);
+                    WriteDeltas(reinterpret_cast<u16*>(output), &inputStreams[1], streamCount - 1, computed);
                 } else if constexpr (std::is_same_v<T, f32>) {
-                    Vec4f computed;
+                    Vec2f computed;
                     computed.f[0] = vec.x;
                     computed.f[1] = vec.y;
-                    WriteFloatDeltas<2>(reinterpret_cast<u32*>(output), &inputStreams[1], streamCount - 1, computed);
+                    WriteDeltas(reinterpret_cast<u32*>(output), &inputStreams[1], streamCount - 1, computed);
                 } else {
                     static_assert(false, "you shouldn't be here");
                 }
@@ -1412,23 +1255,23 @@ void DecodeTriangleTexCoordsFloat(VertexStreamContext& ctx, s32 vertexCount [[ma
             } else {
                 if (vertexIndex == 0) {
                     if constexpr (std::is_same_v<T, f16>) {
-                        Vec4h computed = {};
-                        WriteHalfFloatDeltas<2>(reinterpret_cast<u16*>(output), &inputStreams[1], streamCount - 1, computed);
+                        Vec2h computed = {};
+                        WriteDeltas(reinterpret_cast<u16*>(output), &inputStreams[1], streamCount - 1, computed);
                     } else if constexpr (std::is_same_v<T, f32>) {
-                        Vec4f computed = {};
-                        WriteFloatDeltas<2>(reinterpret_cast<u32*>(output), &inputStreams[1], streamCount - 1, computed);
+                        Vec2f computed = {};
+                        WriteDeltas(reinterpret_cast<u32*>(output), &inputStreams[1], streamCount - 1, computed);
                     } else {
                         static_assert(false, "you shouldn't be here");
                     }
                 } else {
                     if constexpr (std::is_same_v<T, f16>) {
-                        Vec4h computed;
+                        Vec2h computed;
                         std::memcpy(&computed, output - vertStride, sizeof(T) * 2);
-                        WriteHalfFloatDeltas<2>(reinterpret_cast<u16*>(output), &inputStreams[1], streamCount - 1, computed);
+                        WriteDeltas(reinterpret_cast<u16*>(output), &inputStreams[1], streamCount - 1, computed);
                     } else if constexpr (std::is_same_v<T, f32>) {
-                        Vec4f computed;
+                        Vec2f computed;
                         std::memcpy(&computed, output - vertStride, sizeof(T) * 2);
-                        WriteFloatDeltas<2>(reinterpret_cast<u32*>(output), &inputStreams[1], streamCount - 1, computed);
+                        WriteDeltas(reinterpret_cast<u32*>(output), &inputStreams[1], streamCount - 1, computed);
                     } else {
                         static_assert(false, "you shouldn't be here");
                     }
@@ -1630,11 +1473,11 @@ DecodeAttributeFunc sAttributeDecodeFunctions[0x71] = {
 
     detail::DecodeDeltasWithQuads<8, false>, detail::DecodeDeltasWithQuads<10, false>, 
     detail::DecodeDeltasWithQuads<16, false>, detail::DecodeDeltasCustomSizeWithQuads<false>,
-    detail::DecodeTriangleFloatDeltas<16, false>, detail::DecodeTriangleFloatDeltas<32, false>,
+    detail::DecodeFloatDeltasWithQuads<16, false>, detail::DecodeFloatDeltasWithQuads<32, false>,
     
     detail::DecodeDeltasWithQuads<8, true>, detail::DecodeDeltasWithQuads<10, true>,
     detail::DecodeDeltasWithQuads<16, true>, detail::DecodeDeltasCustomSizeWithQuads<true>,
-    detail::DecodeTriangleFloatDeltas<16, true>, detail::DecodeTriangleFloatDeltas<32, true>,
+    detail::DecodeFloatDeltasWithQuads<16, true>, detail::DecodeFloatDeltasWithQuads<32, true>,
     
     detail::DecodeCrossProduct<8>, detail::DecodeCrossProduct<10>, detail::DecodeCrossProduct<16>,
 
